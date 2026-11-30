@@ -12,6 +12,7 @@ if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProces
 }
 $asusSetupLogFolder = Join-Path $env:LOCALAPPDATA 'ASUS Mode Shortcuts'
 New-Item -ItemType Directory -Path $asusSetupLogFolder -Force | Out-Null
+$asusSnapshot = $null
 $asusSetupLog = Join-Path $asusSetupLogFolder 'setup-result.txt'
 Set-Content -LiteralPath $asusSetupLog -Value ('STARTED ' + (Get-Date -Format o) + ' ' + $PSCommandPath)
 try {
@@ -91,6 +92,7 @@ try {
     . (Join-Path $PSScriptRoot 'InstallerMenu.ps1')
     . (Join-Path $PSScriptRoot 'InstallerRadio.ps1')
     . (Join-Path $PSScriptRoot 'InstallerIcons.ps1')
+    . (Join-Path $PSScriptRoot 'InstallerRollback.ps1')
     $asusRadioConfig = Get-AsusRadioConfig
     if (-not $MenuPosition) {
         $asusPreviousPosition = 'Auto'
@@ -171,6 +173,25 @@ try {
         Add-Content -LiteralPath $asusSetupLog -Value ('PREFLIGHT ' + (Get-Date -Format o))
         exit 0
     }
+
+    $asusWasRunning = $asusExistingWatcher -and $asusExistingWatcher.State -in @('Running','Queued')
+    $asusPreviousAcl = if ($asusSupportInfo) { Get-Acl -LiteralPath $asusSupportDir }
+    $asusFiles = @($asusHelper, $asusUserLauncher)
+    $asusRegistry = @($asusInstallKey, $asusMenuRoot, $asusLegacyRoot, 'HKCU:\Software\ASUSModeShortcuts')
+    $asusTasks = @($asusWatcherName)
+    foreach ($mode in $asusModes.Name) {
+        $taskName = "ASUS $mode Mode"
+        $asusTasks += $taskName
+        $asusFiles += (Join-Path $asusDesktop "$taskName.lnk"), (Join-Path $asusStartFolder "$taskName.lnk")
+        $asusFiles += (Join-Path $asusSupportDir "icons\$mode-menu-asus6.ico"), (Join-Path $asusSupportDir "icons\$mode.png")
+        $asusFiles += Join-Path $asusSupportDir "$mode.vbs"
+        $asusRegistry += Join-Path $asusCommandStore "ASUSModeShortcuts.$mode"
+    }
+    $asusFiles += $asusTaskScript
+    if ($asusRadioConfig) {
+        $asusFiles += $asusRadioConfig, (Join-Path (Split-Path -Parent $asusRadioConfig) 'imports\asus-mode-radio.nss')
+    }
+    $asusSnapshot = Save-AsusSetupState $asusFiles $asusRegistry $asusTasks @($asusArmouryMenu, $asusArmouryUserMenu)
 
     if ($Packaged) {
         if (-not (Test-Path -LiteralPath $asusInstallKey)) { New-Item -Path $asusInstallKey | Out-Null }
@@ -300,6 +321,7 @@ public static class AsusModeLinkRefresh {
     $asusWatcherTrigger = New-ScheduledTaskTrigger -AtLogOn -User $asusIdentity.Name
     $asusWatcherSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
     Register-ScheduledTask -TaskName $asusWatcherName -TaskPath '\' -Action $asusWatcherAction -Trigger $asusWatcherTrigger -Principal $asusPrincipal -Settings $asusWatcherSettings -Description 'ASUS Mode Shortcuts: handles Ctrl+Alt+S/P/T and immediate mode requests, and tracks Armoury Crate service selection.' -Force | Out-Null
+    $asusNewWatcherRegistered = $true
     $asusWatcherStatusPath = Join-Path $asusSetupLogFolder 'watcher-status.txt'
     $asusWatcherStartedUtc = [DateTime]::UtcNow
     Start-ScheduledTask -TaskName $asusWatcherName -TaskPath '\'
@@ -337,6 +359,26 @@ public static class AsusModeLinkRefresh {
     exit 0
 } catch {
     $asusSetupError = $_.Exception.Message
+    if ($asusSnapshot) {
+        try {
+            if ($asusNewWatcherRegistered) {
+                Stop-ScheduledTask -TaskName $asusWatcherName -TaskPath '\'
+                $stopTimer = [Diagnostics.Stopwatch]::StartNew()
+                while ((Get-ScheduledTask -TaskName $asusWatcherName -TaskPath '\').State -in @('Running','Queued')) {
+                    if ($stopTimer.ElapsedMilliseconds -ge 3000) { throw 'The failed watcher could not be stopped.' }
+                    Start-Sleep -Milliseconds 100
+                }
+            }
+            Restore-AsusSetupState $asusSnapshot
+            if ($asusPreviousAcl) { Set-Acl -LiteralPath $asusSupportDir -AclObject $asusPreviousAcl }
+            if ($asusWasRunning) { Start-ScheduledTask -TaskName $asusWatcherName -TaskPath '\' }
+            if ('AsusModeLinkRefresh' -as [type]) {
+                [AsusModeLinkRefresh]::SHChangeNotify(0x08000000, 0, $null, [IntPtr]::Zero)
+            }
+        } catch {
+            $asusSetupError += "`r`nSetup rollback needs attention: $($_.Exception.Message)"
+        }
+    }
     Add-Content -LiteralPath $asusSetupLog -Value ('FAILED ' + (Get-Date -Format o) + ' ' + ($_ | Out-String))
     [Console]::Error.WriteLine($asusSetupError)
     if ($Packaged) {

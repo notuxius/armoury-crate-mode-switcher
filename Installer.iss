@@ -42,6 +42,7 @@ Source: "Setup.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "AsusMode.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerMenu.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerIcons.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "InstallerRollback.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerRadio.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "asus-mode-radio.nss"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "icons\Fallback\Silent.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy

@@ -29,6 +29,9 @@ jobs:
       - name: Test package and uninstall cleanup
         shell: powershell
         run: ./.github/scripts/Test-Installer.ps1 -Version $env:APP_VERSION -UnsupportedHardware
+      - name: Test rollback after an interrupted setup
+        shell: powershell
+        run: ./.github/scripts/Test-Rollback.ps1
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: installer

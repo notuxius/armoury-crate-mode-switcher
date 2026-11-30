@@ -48,7 +48,7 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 
 ## Build
 
-Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6 and run `./Build-Installer.ps1 -Version 1.4.0`. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6 and run `./Build-Installer.ps1 -Version 1.4.1`. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
 
 ## Selection and troubleshooting
 
