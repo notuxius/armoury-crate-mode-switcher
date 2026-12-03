@@ -285,6 +285,9 @@ try {
         $asusFiles += (Join-Path $asusSupportDir "icons\$mode-menu-asus6.ico"), (Join-Path $asusSupportDir "icons\$mode.png")
         $asusFiles += Join-Path $asusSupportDir "icons\$mode-tray-asus6.ico"
         $asusFiles += (Join-Path $asusSupportDir "icons\$mode-light-asus6.ico"), (Join-Path $asusSupportDir "icons\$mode-dark-asus6.ico")
+        foreach ($theme in 'Light', 'Dark') {
+            $asusFiles += (Join-Path $asusSupportDir "icons\$mode-radio-$theme-on.png"), (Join-Path $asusSupportDir "icons\$mode-radio-$theme-off.png")
+        }
         $asusFiles += Join-Path $asusSupportDir "$mode.vbs"
         $asusRegistry += Join-Path $asusCommandStore "ASUSModeShortcuts.$mode"
     }
@@ -390,6 +393,13 @@ public static class AsusModeLinkRefresh {
             $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode.Name + '-' + $asusTheme.ToLowerInvariant() + '-asus6.ico')
             if (-not (Test-Path -LiteralPath $asusMenuIcon -PathType Leaf)) {
                 $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode.Name + '-menu-asus6.ico')
+            }
+            $asusRadioIcon = Join-Path $asusInstalledIcons "$($asusMode.Name)-radio-$asusTheme"
+            if ($asusRadioConfig) {
+                New-AsusModeRadioIcons -IconPath $asusMenuIcon -OutputPrefix $asusRadioIcon -Theme $asusTheme
+            } else {
+                [IO.File]::Delete("$asusRadioIcon-on.png")
+                [IO.File]::Delete("$asusRadioIcon-off.png")
             }
             New-ItemProperty -LiteralPath $asusMenuEntry -Name "Icon$asusTheme" -Value $asusMenuIcon -PropertyType String -Force | Out-Null
         }

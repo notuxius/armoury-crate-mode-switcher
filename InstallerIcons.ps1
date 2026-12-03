@@ -19,6 +19,59 @@ function Install-AsusModeIcons {
     Install-AsusModeArtwork -Destination $Destination -Enabled:($UseArmouryCrateIcons -and (Test-AsusModeArtworkAvailable))
 }
 
+function New-AsusModeRadioIcons {
+    param([string]$IconPath, [string]$OutputPrefix, [string]$Theme)
+
+    Add-Type -AssemblyName System.Drawing
+    # Decode the 32 px PNG frame directly. .NET Framework's Icon bitmap conversion can corrupt its colors.
+    $iconBytes = [IO.File]::ReadAllBytes($IconPath)
+    $frame = $null
+    $frameCount = [BitConverter]::ToUInt16($iconBytes, 4)
+    for ($i = 0; $i -lt $frameCount; $i++) {
+        $entry = 6 + 16 * $i
+        if ($iconBytes[$entry] -eq 32 -and $iconBytes[$entry + 1] -eq 32) {
+            $frame = [IO.MemoryStream]::new($iconBytes, [BitConverter]::ToInt32($iconBytes, $entry + 12),
+                [BitConverter]::ToInt32($iconBytes, $entry + 8), $false)
+            break
+        }
+    }
+    if (-not $frame) { throw "The mode icon has no 32 px frame: $IconPath" }
+    try {
+        $artwork = [Drawing.Bitmap]::new($frame)
+        try { Save-AsusModeRadioImages -Artwork $artwork -OutputPrefix $OutputPrefix -Theme $Theme }
+        finally { $artwork.Dispose() }
+    } finally { $frame.Dispose() }
+}
+
+function Save-AsusModeRadioImages {
+    param([Drawing.Bitmap]$Artwork, [string]$OutputPrefix, [string]$Theme)
+
+    $bitmap = [Drawing.Bitmap]::new(32, 32, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $ink = if ($Theme -eq 'Light') { [Drawing.Color]::FromArgb(68, 68, 68) } else { [Drawing.Color]::FromArgb(186, 186, 186) }
+    $pen = [Drawing.Pen]::new($ink, 2)
+    $fill = [Drawing.SolidBrush]::new($ink)
+    try {
+        # Nilesoft has one custom image slot. Leave a clear patch for the badge beside the mode art.
+        $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.DrawImage($Artwork, [Drawing.Rectangle]::new(6, 0, 26, 26), 0, 0, $Artwork.Width, $Artwork.Height, [Drawing.GraphicsUnit]::Pixel)
+        $graphics.CompositingMode = [Drawing.Drawing2D.CompositingMode]::SourceCopy
+        $graphics.FillRectangle([Drawing.Brushes]::Transparent, 0, 16, 16, 16)
+        $graphics.CompositingMode = [Drawing.Drawing2D.CompositingMode]::SourceOver
+        $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $outline = [Drawing.PointF[]]@(
+            [Drawing.PointF]::new(1, 18), [Drawing.PointF]::new(9, 18), [Drawing.PointF]::new(13, 22),
+            [Drawing.PointF]::new(13, 30), [Drawing.PointF]::new(5, 30), [Drawing.PointF]::new(1, 26)
+        )
+        $graphics.DrawPolygon($pen, $outline)
+        $bitmap.Save("$OutputPrefix-off.png", [Drawing.Imaging.ImageFormat]::Png)
+        $graphics.FillRectangle($fill, 4.5, 21.5, 5, 5)
+        $bitmap.Save("$OutputPrefix-on.png", [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $fill.Dispose(); $pen.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
+    }
+}
+
 function New-AsusModeIcon {
     param([byte[]]$Png, [byte]$Ink)
 

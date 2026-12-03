@@ -21,7 +21,7 @@ Switch directly between Silent, Performance, and Turbo using keyboard shortcuts,
 - The original installed ASUS OSD displays successful changes when available.
 - An independent **Armoury Crate Modes** submenu stays available when Armoury Crate's Game Library menu is disabled or recreated. Setup offers Automatic, Top, or Bottom placement on the desktop menu. Automatic uses Nilesoft to place it directly above ArmouryCrate; if that menu is hidden, it stays in the same section before Unblock or the next available NVIDIA/New entry.
 - An optional desktop shortcut opens the tray app. Upgrading removes only our mode commands from the old Game Library integration, retaining its other entries.
-- With Nilesoft Shell 1.9 or later, a left-side radio dot marks the selected mode in the desktop submenu and the tray mode picker. Without Nilesoft, both menus use a trailing checkmark and Automatic leaves desktop placement to Windows.
+- With Nilesoft Shell 1.9 or later, the desktop submenu adds a small selection badge to each mode icon, and the tray mode picker uses the same radio buttons as Settings. Without Nilesoft, both menus use a trailing checkmark and Automatic leaves desktop placement to Windows.
 - Selection follows changes made through Armoury Crate and Fn+F5. The classic-menu watcher uses registry notifications, with a periodic service health check. Reopen the context menu to see the current selection.
 - If several requests arrive during a switch, the helper applies the newest pending request after the current switch finishes.
 
@@ -49,7 +49,7 @@ The Armoury Crate app window can remain closed after initialization, but its ser
 
 1. Install the ASUS prerequisites and open Armoury Crate once. Its Game Library right-click menu can remain disabled.
 2. Download `Armoury-Crate-Mode-Switcher-v*-Setup.exe` from the [latest GitHub release](https://github.com/notuxius/armoury-crate-mode-switcher/releases/latest).
-3. Sign in to the Windows administrator account that will use the shortcuts. Run the installer and approve the Windows setup prompt. On **Hotkeys and desktop right-click menu**, choose whether to enable hotkeys, show the submenu, and where to place it. On **Installation options**, set your shortcut and mode icon preferences. On **Ready to Install**, choose **Start with Windows** and **Start app after installation** before clicking **Install**. The latter launches the tray app when you click **Finish**.
+3. Sign in to the Windows administrator account that will use the shortcuts. Run the installer and approve the Windows setup prompt. On **Hotkeys and desktop right-click menu**, choose whether to enable hotkeys, show the submenu, and where to place it. On **Installation options**, set your shortcut and mode icon preferences. On **Ready to Install**, choose **Start with Windows** and **Start app after installation** before clicking **Install**. Setup applies the Windows startup choice and, if selected, starts the tray app before showing **Finish**.
 4. If Nilesoft is installed, hold Ctrl while right-clicking the desktop once to reload its configuration.
 5. Use the hotkeys, or right-click the desktop and open **Armoury Crate Modes**. On the default Windows 11 menu, choose **Show more options** first.
 

@@ -110,6 +110,19 @@ try {
                 }
             } finally { $bitmap.Dispose() }
         } finally { $frame.Dispose() }
+
+        $testIcon = Join-Path $fixture "stroke-$ink.ico"
+        $prefix = Join-Path $fixture "stroke-$ink"
+        [IO.File]::WriteAllBytes($testIcon, $ico)
+        New-AsusModeRadioIcons -IconPath $testIcon -OutputPrefix $prefix -Theme Light
+        $composite = [Drawing.Bitmap]::new("$prefix-off.png")
+        try {
+            $stroke = $composite.GetPixel(19, 14)
+            if ($stroke.A -lt 128 -or [Math]::Abs($stroke.R - $ink) -gt 4 -or $stroke.R -ne $stroke.G -or $stroke.R -ne $stroke.B) {
+                throw "The desktop radio image corrupted the mode icon stroke for gray $ink."
+            }
+        } finally { $composite.Dispose() }
+        Remove-Item -LiteralPath $testIcon, "$prefix-off.png", "$prefix-on.png"
     }
 } finally { $png.Dispose(); $glyph.Dispose() }
 
@@ -139,6 +152,19 @@ foreach ($mode in $modes) {
             throw "Setup left $variant artwork for $mode without an installed ASUS icon source."
         }
     }
+    foreach ($theme in 'Light', 'Dark') {
+        $prefix = Join-Path $icons "$mode-radio-$theme"
+        New-AsusModeRadioIcons -IconPath $installed -OutputPrefix $prefix -Theme $theme
+        $unselected = [Drawing.Bitmap]::new("$prefix-off.png")
+        $selected = [Drawing.Bitmap]::new("$prefix-on.png")
+        try {
+            if ($unselected.GetPixel(6, 18).A -lt 200 -or $unselected.GetPixel(13, 18).A -ne 0 -or
+                $unselected.GetPixel(7, 24).A -ne 0 -or $selected.GetPixel(7, 24).A -ne 255) {
+                throw "The clipped-square radio outline or selection fill is incorrect for $mode in the $theme theme."
+            }
+        } finally { $unselected.Dispose(); $selected.Dispose() }
+        Remove-Item -LiteralPath "$prefix-off.png", "$prefix-on.png"
+    }
     Remove-Item -LiteralPath $installed
 }
 [IO.Directory]::Delete($icons)
@@ -146,4 +172,4 @@ foreach ($mode in $modes) {
 Remove-Item -LiteralPath $config, $backup.FullName, $log
 [IO.Directory]::Delete($imports)
 [IO.Directory]::Delete($fixture)
-Write-Output 'Installer version, preflight refusal, mode icon contrast and fallback, desktop menu settings, and Nilesoft cleanup checks passed.'
+Write-Output 'Installer version, preflight refusal, mode icons, radio indicators, desktop menu settings, and Nilesoft cleanup checks passed.'

@@ -630,9 +630,7 @@ internal sealed class ModeTray : IDisposable {
             // Show Settings once the tray popup has released its menu focus.
             actionMenu.Items.Add("Settings", settingsImage, delegate { actionMenu.BeginInvoke((Action)OpenSettings); });
             actionMenu.Items.Add("Exit", exitImage, delegate { exit(); });
-            actionMenu.Opening += delegate { modeMenu.Close(); };
-            notification.ContextMenuStrip = actionMenu;
-            notification.MouseClick += ShowModes;
+            notification.MouseClick += ShowMenu;
         } catch { Dispose(); throw; }
     }
 
@@ -742,6 +740,10 @@ internal sealed class ModeTray : IDisposable {
             ShowImageMargin = true,
             ImageScalingSize = SystemInformation.SmallIconSize
         };
+        int itemInset = (int)Math.Round(2 * menu.DeviceDpi / 96.0);
+        menu.ItemAdded += delegate(object sender, ToolStripItemEventArgs e) {
+            e.Item.Margin = new Padding(0, itemInset, 0, itemInset);
+        };
         menu.Opening += delegate {
             var colors = new TrayColors();
             menu.Renderer = new TrayMenuRenderer(colors, tintImages);
@@ -775,13 +777,24 @@ internal sealed class ModeTray : IDisposable {
         settings.Activate();
     }
 
-    void ShowModes(object sender, MouseEventArgs click) {
-        if (click.Button != MouseButtons.Left) return;
-        actionMenu.Close();
+    void ShowMenu(object sender, MouseEventArgs click) {
+        ContextMenuStrip menu;
+        switch (click.Button) {
+            case MouseButtons.Left:
+                actionMenu.Close();
+                menu = modeMenu;
+                break;
+            case MouseButtons.Right:
+                modeMenu.Close();
+                menu = actionMenu;
+                break;
+            default:
+                return;
+        }
         // Give the popup a foreground owner so the menu loop sees Escape and outside clicks.
         if (menuOwner.Handle == IntPtr.Zero) menuOwner.CreateHandle(new CreateParams());
         SetForegroundWindow(menuOwner.Handle);
-        modeMenu.Show(Cursor.Position, ToolStripDropDownDirection.AboveLeft);
+        menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveLeft);
     }
 
     internal void Update(string mode, bool serviceAvailable) {
@@ -833,6 +846,7 @@ internal sealed class TrayColors {
     internal readonly bool Dark;
     internal readonly Color Background, Border, Hover, Accent, Text;
     internal readonly Color ControlFill, ControlHover, ControlPressed, ControlText, ControlOutline;
+    internal readonly Color CheckedBoxFill, CheckedBoxOutline;
 
     internal static RegistryKey OpenThemeKey() {
         return Registry.CurrentUser.OpenSubKey(PersonalizeKey);
@@ -860,6 +874,12 @@ internal sealed class TrayColors {
         ControlPressed = Dark ? Color.FromArgb(96, 96, 96) : Color.FromArgb(54, 54, 54);
         ControlText = Color.White;
         ControlOutline = Dark ? Color.FromArgb(150, 150, 150) : Color.FromArgb(112, 112, 112);
+        CheckedBoxFill = Color.FromArgb(65, 65, 65);
+        CheckedBoxOutline = Dark ? Color.FromArgb(174, 174, 174) : CheckedBoxFill;
+    }
+
+    internal Color RadioOutline(bool isChecked, bool highlighted) {
+        return isChecked && !highlighted ? ControlFill : ControlOutline;
     }
 }
 
@@ -894,26 +914,42 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
     }
 
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
-        if (colors.HighContrast) { base.OnRenderMenuItemBackground(e); return; }
-        if (!e.Item.Selected) return;
-        // WinForms includes the left border in item bounds and stops before the right border.
-        var bounds = new Rectangle(1, 1, e.Item.Width - 1, e.Item.Height - 2);
-        using (var brush = new SolidBrush(colors.Hover)) e.Graphics.FillRectangle(brush, bounds);
+        if (colors.HighContrast) {
+            base.OnRenderMenuItemBackground(e);
+        } else if (e.Item.Selected) {
+            // WinForms includes the left border in item bounds and stops before the right border.
+            var bounds = new Rectangle(1, 1, e.Item.Width - 1, e.Item.Height - 2);
+            using (var brush = new SolidBrush(colors.Hover)) e.Graphics.FillRectangle(brush, bounds);
+        }
+
+        var menu = e.Item.Owner as ToolStripDropDownMenu;
+        var item = e.Item as ToolStripMenuItem;
+        if (menu != null && menu.ShowCheckMargin && item != null) DrawRadioButton(e.Graphics, menu, item);
     }
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) {
-        var menu = (ToolStripDropDownMenu)e.Item.Owner;
-        if (!menu.ShowCheckMargin) return;
-        Rectangle bounds = e.ImageRectangle;
-        // Nilesoft's bullet spans about one third of its icon cell and uses the text color.
-        float diameter = menu.ImageScalingSize.Height / 3f;
-        Color color = colors.HighContrast && e.Item.Selected ? SystemColors.HighlightText : colors.Text;
-        SmoothingMode previous = e.Graphics.SmoothingMode;
-        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var brush = new SolidBrush(color))
-            e.Graphics.FillEllipse(brush, bounds.X + (bounds.Width - diameter) / 2, bounds.Y + (bounds.Height - diameter) / 2,
-                diameter, diameter);
-        e.Graphics.SmoothingMode = previous;
+        // The item background pass draws the radio for both checked and unchecked rows.
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
+        var menu = e.Item.Owner as ToolStripDropDownMenu;
+        if (menu != null && menu.ShowCheckMargin) {
+            // Tighten the gap left by WinForms' separate check and image columns.
+            int shift = (int)Math.Round(10 * menu.DeviceDpi / 96.0);
+            Rectangle bounds = e.TextRectangle;
+            bounds.Offset(e.Item.RightToLeft == RightToLeft.Yes ? shift : -shift, 0);
+            e.TextRectangle = bounds;
+        }
+        base.OnRenderItemText(e);
+    }
+
+    void DrawRadioButton(Graphics graphics, ToolStripDropDownMenu menu, ToolStripMenuItem item) {
+        int left = (int)Math.Round(6 * menu.DeviceDpi / 96.0);
+        if (item.RightToLeft == RightToLeft.Yes)
+            left = item.Width - left - SettingsChoiceAppearance.RadioSize(menu.DeviceDpi);
+        Color ink = colors.HighContrast ? (item.Selected ? SystemColors.HighlightText : SystemColors.MenuText)
+            : colors.RadioOutline(item.Checked, item.Selected);
+        SettingsChoiceAppearance.DrawRadioButton(graphics, left, item.Height, menu.DeviceDpi, ink, item.Checked);
     }
 }
 
@@ -1180,8 +1216,10 @@ internal sealed class SettingsChoiceAppearance {
         button.MouseLeave += delegate { hovered = false; button.Invalidate(); };
     }
 
-    int ScalePixel(int value) { return (int)Math.Round(value * button.DeviceDpi / 96.0); }
-    int GlyphSize { get { return ScalePixel(radio ? 14 : 18); } }
+    static int ScalePixel(int value, int dpi) { return (int)Math.Round(value * dpi / 96.0); }
+    int ScalePixel(int value) { return ScalePixel(value, button.DeviceDpi); }
+    internal static int RadioSize(int dpi) { return ScalePixel(14, dpi); }
+    int GlyphSize { get { return radio ? RadioSize(button.DeviceDpi) : ScalePixel(18); } }
 
     internal Size GetPreferredSize() {
         Size label = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, LabelFlags);
@@ -1193,14 +1231,49 @@ internal sealed class SettingsChoiceAppearance {
         Color background = button.Enabled && hovered ? colors.Hover : button.BackColor;
         using (var brush = new SolidBrush(background)) graphics.FillRectangle(brush, button.ClientRectangle);
 
-        int size = GlyphSize;
-        float x = button.Padding.Left + 0.5f, y = (button.Height - size) / 2 + 0.5f;
-        float edge = size - 1, cut = ScalePixel(4);
-        PointF[] outline = radio ? new[] {
+        if (radio) {
+            Color ink = colors.RadioOutline(isChecked && button.Enabled, hovered);
+            DrawRadioButton(graphics, button.Padding.Left, button.Height, button.DeviceDpi, ink, isChecked);
+        } else {
+            DrawCheckBox(graphics, background, isChecked);
+        }
+
+        int left = button.Padding.Left + GlyphSize + ScalePixel(LabelGap);
+        var label = Rectangle.FromLTRB(left, 0, button.Width - button.Padding.Right, button.Height);
+        TextRenderer.DrawText(graphics, button.Text, button.Font, label,
+            button.Enabled ? button.ForeColor : colors.ControlOutline,
+            showMnemonic ? LabelFlags : LabelFlags | TextFormatFlags.HidePrefix);
+        if (drawFocus) {
+            int inset = ScalePixel(2);
+            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(button.ClientRectangle, -inset, -inset), colors.Text, background);
+        }
+    }
+
+    internal static void DrawRadioButton(Graphics graphics, int left, int height, int dpi, Color ink, bool isChecked) {
+        int size = RadioSize(dpi);
+        float x = left + 0.5f, y = (height - size) / 2 + 0.5f;
+        float edge = size - 1, cut = ScalePixel(4, dpi);
+        var outline = new[] {
             new PointF(x + cut, y), new PointF(x + edge - cut, y), new PointF(x + edge, y + cut),
             new PointF(x + edge, y + edge - cut), new PointF(x + edge - cut, y + edge),
             new PointF(x + cut, y + edge), new PointF(x, y + edge - cut), new PointF(x, y + cut)
-        } : new[] {
+        };
+        SmoothingMode smoothing = graphics.SmoothingMode;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        if (isChecked) {
+            float diameter = ScalePixel(6, dpi);
+            using (var brush = new SolidBrush(ink))
+                graphics.FillEllipse(brush, x + (edge - diameter) / 2, y + (edge - diameter) / 2, diameter, diameter);
+        }
+        using (var pen = new Pen(ink, ScalePixel(1, dpi))) graphics.DrawPolygon(pen, outline);
+        graphics.SmoothingMode = smoothing;
+    }
+
+    void DrawCheckBox(Graphics graphics, Color background, bool isChecked) {
+        int size = GlyphSize;
+        float x = button.Padding.Left + 0.5f, y = (button.Height - size) / 2 + 0.5f;
+        float edge = size - 1, cut = ScalePixel(4);
+        var outline = new[] {
             new PointF(x, y), new PointF(x + edge - cut, y), new PointF(x + edge, y + cut),
             new PointF(x + edge, y + edge), new PointF(x + cut, y + edge), new PointF(x, y + edge - cut)
         };
@@ -1208,11 +1281,11 @@ internal sealed class SettingsChoiceAppearance {
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         Color fillColor = button.Enabled ? colors.ControlFill : colors.ControlOutline;
         Color outlineColor = isChecked && !hovered ? fillColor : colors.ControlOutline;
-        if (isChecked && radio) {
-            float diameter = ScalePixel(6);
-            using (var brush = new SolidBrush(outlineColor))
-                graphics.FillEllipse(brush, x + (edge - diameter) / 2, y + (edge - diameter) / 2, diameter, diameter);
-        } else if (isChecked) {
+        if (isChecked) {
+            if (button.Enabled) {
+                fillColor = colors.CheckedBoxFill;
+                outlineColor = colors.CheckedBoxOutline;
+            }
             using (var brush = new SolidBrush(fillColor)) graphics.FillPolygon(brush, outline);
             using (var pen = new Pen(button.Enabled ? colors.ControlText : background, ScalePixel(2))) {
                 pen.StartCap = pen.EndCap = LineCap.Round;
@@ -1223,16 +1296,6 @@ internal sealed class SettingsChoiceAppearance {
         }
         using (var pen = new Pen(outlineColor, ScalePixel(1))) graphics.DrawPolygon(pen, outline);
         graphics.SmoothingMode = smoothing;
-
-        int left = button.Padding.Left + size + ScalePixel(LabelGap);
-        var label = Rectangle.FromLTRB(left, 0, button.Width - button.Padding.Right, button.Height);
-        TextRenderer.DrawText(graphics, button.Text, button.Font, label,
-            button.Enabled ? button.ForeColor : colors.ControlOutline,
-            showMnemonic ? LabelFlags : LabelFlags | TextFormatFlags.HidePrefix);
-        if (drawFocus) {
-            int inset = ScalePixel(2);
-            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(button.ClientRectangle, -inset, -inset), colors.Text, background);
-        }
     }
 }
 

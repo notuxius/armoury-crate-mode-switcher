@@ -62,9 +62,6 @@ Source: "Uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "InstallerRadio.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
-[Run]
-Filename: "{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe"; Parameters: "--start"; Flags: postinstall runascurrentuser skipifsilent; Check: ShouldStartAppAfterSetup
-
 [Code]
 const
   MenuKey = 'Software\Classes\Directory\Background\shell\ArmouryCrateModes';
@@ -286,7 +283,7 @@ begin
     OptionArgument('DesktopMenu', DesktopMenuCheck.Checked) +
     OptionArgument('Hotkeys', HotkeysCheck.Checked) +
     OptionArgument('StartWithWindows', StartupChoices.Checked[StartupOption]) +
-    OptionArgument('StartApp', WizardSilent) +
+    OptionArgument('StartApp', WizardSilent or StartupChoices.Checked[StartAppOption]) +
     OptionArgument('DesktopShortcut', OptionsPage.Values[DesktopShortcutOption]) +
     OptionArgument('StartMenuShortcuts', OptionsPage.Values[StartMenuShortcutsOption]) +
     OptionArgument('ArmouryCrateIcons', OptionsPage.Values[ArmouryCrateIconsOption]);
@@ -413,19 +410,12 @@ begin
     StartupChoices.Top := WizardForm.ReadyMemo.Top - StartupChoices.Height - ScaleY(8);
   if PageID = wpFinished then begin
     if WizardWasMinimized then ShowWindow(WizardForm.Handle, SW_SHOWMINNOACTIVE);
-    { The choice on Ready to Install controls the launch on Finish. }
-    WizardForm.RunList.Visible := False;
     if SetupError <> '' then begin
       WizardForm.FinishedHeadingLabel.Caption := 'Setup could not finish';
       WizardForm.FinishedLabel.Caption := SetupError + #13#10#13#10 +
         'See setup-result.txt in %LOCALAPPDATA%\ASUS Mode Shortcuts. You can run Setup again or remove the app from Installed apps.';
     end;
   end;
-end;
-
-function ShouldStartAppAfterSetup: Boolean;
-begin
-  Result := (SetupError = '') and StartupChoices.Checked[StartAppOption];
 end;
 
 function GetCustomSetupExitCode: Integer;

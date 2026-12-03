@@ -61,8 +61,9 @@ There is no direct-driver fallback that would leave the app out of sync.
 This is an undocumented ASUS interface; future ASUS updates may need changes.
 
 MENU CHECKMARK
-With Nilesoft Shell 1.9 or later installed, the desktop submenu and the tray
-mode picker show a radio dot to the left of the selected mode's icon.
+With Nilesoft Shell 1.9 or later installed, a clipped-square badge on each
+desktop submenu icon indicates selection. The tray mode picker uses the same
+radio buttons as Settings. A filled center marks the active mode.
 Setup adds one import for imports/asus-mode-radio.nss to Nilesoft's shell.nss,
 backing up the previous config in the support folder. It does not install
 Nilesoft or add the retired ASUS Mode root-menu cleanup rule.
@@ -76,10 +77,11 @@ Crate UI selections and Fn+F5. The Armoury Crate app may remain open.
 The tray follows the same state and shows the app icon for locked or unsupported
 profiles or when the service is unavailable.
 Reopen the context menu to see the updated checkmark.
-The radio dot reads Armoury Crate's published SelectedMode and IsLocked values
+Nilesoft reads Armoury Crate's published SelectedMode and IsLocked values
 directly whenever the menu opens, avoiding a stale cached menu selection.
-It disappears while IsLocked is set or Windows/Manual is selected. If the ASUS
-service stops, its last published registry value may remain until it restarts.
+Every badge is hollow while IsLocked is set or Windows/Manual is selected.
+If the ASUS service stops, its last published registry value may remain until
+it restarts.
 The mark clears when the service is unavailable, changing/locking its mode,
 or reports Windows or Manual. This reflects ASUS service state, not independent
 firmware telemetry. Changes made directly by a third-party driver tool cannot
@@ -122,7 +124,8 @@ INSTALLATION AND WINDOWS REINSTALL
    New installations show it by default. On Installation options, choose
    which shortcuts and mode artwork to use. On Ready to Install, choose Start
    with Windows and Start app after installation before clicking Install.
-   The latter launches the tray app when you click Finish.
+   Setup applies the Windows startup choice and, if selected, starts the
+   tray app before showing Finish.
    The Start menu option includes the app and all three mode shortcuts. Hotkeys,
    Windows startup, launch after setup, and Start menu shortcuts are checked by
    default. The desktop shortcut starts unchecked on every run. Select it during
