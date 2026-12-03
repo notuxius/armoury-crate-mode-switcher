@@ -101,14 +101,20 @@ OSD controls popups for changes made by scenario profiles.
 The helper executable, setup dialog, and Armoury Crate Modes submenu use the
 project's original app icon in icons\App.ico.
 
-Use Armoury Crate mode icons selects installed ASUS artwork for the desktop
-submenu, tray, and tray mode picker. It works with the desktop submenu off.
-Setup remembers the setting and disables the checkbox when it cannot detect
-Armoury Crate and the ASUS artwork component. The project's original icons are
-used when the option is off, when ASUS artwork for a mode is unavailable, and
-for Start shortcuts.
+Setup uses original project icons by default. Select Use Armoury Crate mode
+icons to copy and recolor artwork locally from the installed, ASUS-signed
+keyboard hotkey component for the desktop submenu, tray, and tray mode picker.
+The option works with the desktop submenu off. Start shortcuts use original
+project icons. Setup disables the option if the ASUS source is missing.
 
-The original code and icons are covered by the MIT License in LICENSE.
+Earlier versions could enable ASUS icons by default. When upgrading from
+those versions, check the box to keep using ASUS icons. Setup remembers your choice once you make it in the new installer.
+Unattended setup uses ASUS icons only after an earlier opt-in. Clear the box
+and finish setup to remove the extracted copies.
+
+The original code, documentation, and icons are covered by the MIT License in
+LICENSE. The extracted mode icons and native popup artwork come from installed
+ASUS software and are outside the project's MIT license.
 
 INSTALLATION AND WINDOWS REINSTALL
 1. Download the Setup.exe asset from the GitHub releases page and keep a backup.

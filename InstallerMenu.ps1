@@ -45,7 +45,8 @@ function Show-AsusModeMenuOptions {
         [bool]$DesktopShortcut,
         [bool]$StartMenuShortcuts,
         [bool]$ArmouryCrateIcons,
-        [bool]$ArmouryCrateIconsAvailable
+        [bool]$ArmouryCrateIconsAvailable,
+        [bool]$ArmouryCrateIconsNeedConfirmation
     )
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
@@ -76,7 +77,7 @@ public class AsusModeSetupDialog : Form {
         $form.Font = New-Object Drawing.Font('Segoe UI', 10)
         $form.AutoScaleDimensions = New-Object Drawing.SizeF(96,96)
         $form.AutoScaleMode = 'Dpi'
-        $form.ClientSize = New-Object Drawing.Size(490,474)
+        $form.ClientSize = New-Object Drawing.Size(490,566)
         $form.FormBorderStyle = 'FixedDialog'
         $form.StartPosition = 'CenterScreen'
         $form.MaximizeBox = $false
@@ -141,24 +142,31 @@ public class AsusModeSetupDialog : Form {
             $tabIndex++
         }
         $options.ArmouryCrateIcons.Enabled = $ArmouryCrateIconsAvailable
+        $iconNotice = New-Object Windows.Forms.Label
+        $iconNotice.Text = "Setup copies and recolors icons locally from the installed ASUS software for the tray and desktop menu. These icons are outside the project's MIT license."
+        if ($ArmouryCrateIconsAvailable -and $ArmouryCrateIconsNeedConfirmation) {
+            $iconNotice.Text += "`r`n`r`nEarlier versions could enable these icons by default. Check this box if you want to use them."
+        }
+        $iconNotice.Location = [Drawing.Point]::new(40, $optionTop)
+        $iconNotice.Size = [Drawing.Size]::new(430, 90)
         $notice = New-Object Windows.Forms.Label
         $notice.Text = 'Unofficial utility for ASUS Armoury Crate. Independently maintained, with no affiliation, sponsorship, or endorsement from ASUS.'
-        $notice.Location = New-Object Drawing.Point(20,356)
+        $notice.Location = New-Object Drawing.Point(20,448)
         $notice.Size = New-Object Drawing.Size(450,48)
         $install = New-Object Windows.Forms.Button
         $install.Text = '&Install'
-        $install.Location = New-Object Drawing.Point(254,422)
+        $install.Location = New-Object Drawing.Point(254,514)
         $install.Size = New-Object Drawing.Size(100,32)
         $install.DialogResult = 'OK'
         $install.TabIndex = $tabIndex
         $cancel = New-Object Windows.Forms.Button
         $cancel.Text = 'Cancel'
-        $cancel.Location = New-Object Drawing.Point(366,422)
+        $cancel.Location = New-Object Drawing.Point(366,514)
         $cancel.Size = New-Object Drawing.Size(100,32)
         $cancel.DialogResult = 'Cancel'
         $cancel.TabIndex = $tabIndex + 1
         $placement.Controls.AddRange(@($auto,$top,$bottom))
-        $form.Controls.AddRange(@($hotkeysCheck,$menu,$placement,$notice,$install,$cancel))
+        $form.Controls.AddRange(@($hotkeysCheck,$menu,$placement,$iconNotice,$notice,$install,$cancel))
         $form.AcceptButton = $install
         $form.CancelButton = $cancel
         if ($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return $null }

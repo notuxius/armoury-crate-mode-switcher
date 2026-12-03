@@ -137,8 +137,9 @@ try {
     . (Join-Path $PSScriptRoot 'InstallerRadio.ps1')
     . (Join-Path $PSScriptRoot 'InstallerIcons.ps1')
     $asusArtworkAvailable = Test-AsusModeArtworkAvailable
-    $asusUseArmouryCrateIcons = $asusArtworkAvailable -and -not [object]::Equals($asusPreferences.UseArmouryCrateIcons, 0)
-    if ($ArmouryCrateIcons) { $asusUseArmouryCrateIcons = $asusArtworkAvailable -and $ArmouryCrateIcons -eq 'Enabled' }
+    # Old installers saved 1 even when the user accepted the default checkbox.
+    $asusIconOptIn = [object]::Equals($asusPreferences.ArmouryCrateIconsOptIn, 1)
+    if ($ArmouryCrateIcons) { $asusIconOptIn = $ArmouryCrateIcons -eq 'Enabled' }
     . (Join-Path $PSScriptRoot 'InstallerRollback.ps1')
     Write-AsusSetupStage 'Checking for Nilesoft Shell...'
     $asusRadioConfig = Get-AsusRadioConfig
@@ -150,10 +151,14 @@ try {
                 if ($asusSavedPosition -in @('Auto','Top','Bottom')) { $asusPreviousPosition = $asusSavedPosition }
             }
         }
+        $asusLegacyIconChoice = $asusPreferences.UseArmouryCrateIcons
+        $asusIconsNeedConfirmation = -not $ArmouryCrateIcons -and ($null -eq $asusPreferences.ArmouryCrateIconsOptIn) -and
+            (($asusLegacyIconChoice -eq 1) -or (($null -eq $asusLegacyIconChoice) -and (Test-Path -LiteralPath $asusHelper -PathType Leaf)))
         $asusMenuChoice = Show-AsusModeMenuOptions -DefaultPosition $asusPreviousPosition -Enabled $asusMenuEnabled `
             -Hotkeys $asusHotkeysEnabled -Startup $asusStartupEnabled -StartApp $asusStartNow `
             -DesktopShortcut $asusDesktopShortcutEnabled -StartMenuShortcuts $asusStartMenuShortcutsEnabled `
-            -ArmouryCrateIcons $asusUseArmouryCrateIcons -ArmouryCrateIconsAvailable $asusArtworkAvailable
+            -ArmouryCrateIcons $asusIconOptIn -ArmouryCrateIconsAvailable $asusArtworkAvailable `
+            -ArmouryCrateIconsNeedConfirmation $asusIconsNeedConfirmation
         if (-not $asusMenuChoice) {
             Add-Content -LiteralPath $asusSetupLog -Value ('CANCELLED ' + (Get-Date -Format o))
             exit 2
@@ -165,8 +170,12 @@ try {
         $asusStartNow = $asusMenuChoice.StartApp
         $asusDesktopShortcutEnabled = $asusMenuChoice.DesktopShortcut
         $asusStartMenuShortcutsEnabled = $asusMenuChoice.StartMenuShortcuts
-        $asusUseArmouryCrateIcons = $asusMenuChoice.ArmouryCrateIcons
+        if ($asusArtworkAvailable) {
+            $asusIconOptIn = $asusMenuChoice.ArmouryCrateIcons
+            $ArmouryCrateIcons = if ($asusIconOptIn) { 'Enabled' } else { 'Disabled' }
+        }
     }
+    $asusUseArmouryCrateIcons = $asusArtworkAvailable -and $asusIconOptIn
     $asusShell = New-Object -ComObject WScript.Shell
     $asusAppShortcuts = @{}
     $asusModeLinksToRemove = @()
@@ -437,7 +446,9 @@ public static class AsusModeLinkRefresh {
     if (-not (Test-Path -LiteralPath $asusPreferencesKey)) { New-Item -Path $asusPreferencesKey | Out-Null }
     New-ItemProperty -LiteralPath $asusPreferencesKey -Name HotkeysEnabled -Value ([int]$asusHotkeysEnabled) -PropertyType DWord -Force | Out-Null
     New-ItemProperty -LiteralPath $asusPreferencesKey -Name StartMenuShortcutsEnabled -Value ([int]$asusStartMenuShortcutsEnabled) -PropertyType DWord -Force | Out-Null
-    New-ItemProperty -LiteralPath $asusPreferencesKey -Name UseArmouryCrateIcons -Value ([int]$asusUseArmouryCrateIcons) -PropertyType DWord -Force | Out-Null
+    if ($ArmouryCrateIcons) {
+        New-ItemProperty -LiteralPath $asusPreferencesKey -Name ArmouryCrateIconsOptIn -Value ([int]$asusIconOptIn) -PropertyType DWord -Force | Out-Null
+    }
     $asusWatcherAction = New-ScheduledTaskAction -Execute $asusHelper -Argument '--watch' -WorkingDirectory $asusSupportDir
     $asusWatcherTrigger = New-ScheduledTaskTrigger -AtLogOn -User $asusIdentity.Name
     $asusWatcherTrigger.Enabled = $asusStartupEnabled

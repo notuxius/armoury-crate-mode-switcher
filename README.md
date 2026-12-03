@@ -59,13 +59,13 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 
 ## Build
 
-Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.4.1`. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.0` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
 
 ## Selection and troubleshooting
 
 The helper tracks the mode published by the ASUS service rather than measuring firmware state independently. The tray shows the app icon while the service is unavailable, the mode is locked, or a profile such as Windows or Manual is selected. Changes made directly by another driver tool are not reliably tracked. Nilesoft reads the published mode when the menu opens; if the ASUS service stops, its last published value can remain visible.
 
-Logs are stored under `%LOCALAPPDATA%\ASUS Mode Shortcuts`:
+The switcher stores diagnostic logs under `%LOCALAPPDATA%\ASUS Mode Shortcuts`. Logs stay on your PC after uninstall and can contain local file paths.
 
 - `setup-result.txt`: timestamped setup stages and the installation result.
 - `last-result.txt`: latest mode request and confirmation. Successful requests include `DispatchMs`, `ConfirmMs`, and `OsdMs`.
@@ -80,10 +80,12 @@ The Start menu option adds the app launcher and Silent, Performance, and Turbo s
 
 The helper executable, setup dialog, and **Armoury Crate Modes** submenu use the project's original app icon.
 
-**Use Armoury Crate mode icons** selects installed ASUS artwork for Silent, Performance, and Turbo in the desktop submenu, the tray, and the tray mode picker. The symbols follow the light or dark theme of the tray or menu that shows them. The option works with the desktop submenu disabled. Setup selects it by default when it detects Armoury Crate and the ASUS artwork component, and remembers your choice on later installs. If the source is missing, the box is unchecked and disabled. The project's original icons are used when the option is off, when a mode's ASUS artwork is unavailable, and for Start shortcuts.
+Setup uses the project's original mode icons by default. Select **Use Armoury Crate mode icons** under **Installation options** to copy and recolor the Silent, Performance, and Turbo icons locally from the installed, ASUS-signed keyboard hotkey component. The ASUS icons follow the light or dark theme of the desktop submenu, tray icon, and tray mode picker. The option works with the desktop submenu disabled. Start shortcuts use the project's original icons.
+
+Earlier versions could enable ASUS icons by default. When upgrading from those versions, select the checkbox to keep using ASUS icons. Setup remembers your choice once you make it in the new installer. Silent setup uses ASUS icons only if you previously opted in. If the source is missing, setup disables the checkbox and uses the original icons. Clearing the checkbox and completing setup removes the locally extracted copies.
 
 Armoury Crate can show a popup when its service processes a shortcut or tray request. Armoury Crate 6.7.6 also has a **HyperFan OSD** toggle in the **⋯** menu under **Assistant → Scenario Profiles**. That ASUS setting applies to changes made by scenario profiles.
 
 ## License
 
-The utility’s original code and icons are available under the [MIT License](LICENSE). The ASUS popup uses artwork from the installed ASUS software.
+The project’s original code, documentation, and icons are available under the [MIT License](LICENSE). The locally extracted mode icons and the native popup artwork come from the installed ASUS software and are outside the project's MIT license.

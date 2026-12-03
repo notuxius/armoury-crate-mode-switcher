@@ -172,6 +172,7 @@ var
   Value: String;
   HeaderInset: Integer;
   WelcomeText: TNewLinkLabel;
+  IconNotice: TNewStaticText;
 begin
   HeaderInset := ScaleX(12);
   WizardForm.WizardSmallBitmapImage.Left := WizardForm.WizardSmallBitmapImage.Left - HeaderInset;
@@ -234,7 +235,24 @@ begin
   OptionsPage.Values[StartMenuShortcutsOption] := ReadPreference('StartMenuShortcutsEnabled', True);
   OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] := HasArmouryCrateIcons;
   OptionsPage.Values[ArmouryCrateIconsOption] := OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
-    ReadPreference('UseArmouryCrateIcons', True);
+    ReadPreference('ArmouryCrateIconsOptIn', False);
+  OptionsPage.CheckListBox.MinItemHeight := ScaleY(22);
+  OptionsPage.CheckListBox.Height := ScaleY(70);
+  IconNotice := TNewStaticText.Create(OptionsPage);
+  IconNotice.Parent := OptionsPage.Surface;
+  IconNotice.AutoSize := False;
+  IconNotice.WordWrap := True;
+  IconNotice.Left := ScaleX(20);
+  IconNotice.Top := OptionsPage.CheckListBox.Top + OptionsPage.CheckListBox.Height + ScaleY(4);
+  IconNotice.Width := OptionsPage.SurfaceWidth - IconNotice.Left;
+  IconNotice.Caption := 'Setup copies and recolors icons locally from the installed ASUS software for the tray and desktop menu. ' +
+    'These icons are outside the project''s MIT license.';
+  if OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
+    ReadPreference('UseArmouryCrateIcons', FileExists(ExpandConstant('{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe'))) and
+    not RegValueExists(HKCU, PreferencesKey, 'ArmouryCrateIconsOptIn') then
+    IconNotice.Caption := IconNotice.Caption + #13#10#13#10 +
+      'Earlier versions could enable these icons by default. Check this box if you want to use them.';
+  WizardForm.AdjustLabelHeight(IconNotice);
   Log(Format('Armoury Crate icon option: available=%d, selected=%d.', [
     Ord(OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption]), Ord(OptionsPage.Values[ArmouryCrateIconsOption])]));
   StartupChoices := TNewCheckListBox.Create(WizardForm);
@@ -285,8 +303,9 @@ begin
     OptionArgument('StartWithWindows', StartupChoices.Checked[StartupOption]) +
     OptionArgument('StartApp', WizardSilent or StartupChoices.Checked[StartAppOption]) +
     OptionArgument('DesktopShortcut', OptionsPage.Values[DesktopShortcutOption]) +
-    OptionArgument('StartMenuShortcuts', OptionsPage.Values[StartMenuShortcutsOption]) +
-    OptionArgument('ArmouryCrateIcons', OptionsPage.Values[ArmouryCrateIconsOption]);
+    OptionArgument('StartMenuShortcuts', OptionsPage.Values[StartMenuShortcutsOption]);
+  if not WizardSilent and OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] then
+    Result := Result + OptionArgument('ArmouryCrateIcons', OptionsPage.Values[ArmouryCrateIconsOption]);
 end;
 
 procedure ShowSetupStage(const Stage: String);
