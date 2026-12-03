@@ -124,6 +124,8 @@ INSTALLATION AND WINDOWS REINSTALL
 4. Sign in to the Windows administrator account that will use these shortcuts.
    Run the setup executable and approve Windows' one-time
    setup prompt. Setup also supports updates of an existing installation.
+   Review ASUS software and artwork, which links to ASUS's general software
+   license.
    On Hotkeys and desktop right-click menu, choose whether to enable hotkeys
    and show the submenu. Choose Automatic, Top, or Bottom for its placement.
    New installations show it by default. On Installation options, choose

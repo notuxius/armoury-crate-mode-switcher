@@ -4,6 +4,7 @@
 #define AppName "Armoury Crate Mode Switcher"
 #define AppFolder "{commonpf}\Armoury Crate Mode Switcher"
 #define AppURL "https://github.com/notuxius/armoury-crate-mode-switcher"
+#define ASUSTermsURL "https://livechat.asus.com/plugin/static/ASUS_EULA_20251023.pdf#page=1"
 
 [Setup]
 AppId={{0C9C3FF1-2E47-4D40-A351-B25B9CD7487B}
@@ -75,6 +76,7 @@ const
   ArmouryCrateIconsOption = 2;
   StagePrefix = 'STAGE ';
 var
+  AsusSoftwarePage: TWizardPage;
   PlacementPage: TInputOptionWizardPage;
   OptionsPage: TInputOptionWizardPage;
   StartupChoices: TNewCheckListBox;
@@ -159,12 +161,12 @@ begin
     FileExists(ExpandConstant('{commonappdata}\ASUS\ASUS System Control Interface\AsusOptimization\ASUS Keyboard Hotkeys\ATKOSD2Help.dll'));
 end;
 
-procedure OpenGitHub(Sender: TObject; const Link: String; LinkType: TSysLinkType);
+procedure OpenSetupLink(Sender: TObject; const Link: String; LinkType: TSysLinkType);
 var
   ErrorCode: Integer;
 begin
   if not ShellExecAsOriginalUser('open', Link, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
-    MsgBox('Could not open GitHub. ' + SysErrorMessage(ErrorCode), mbError, MB_OK);
+    MsgBox('Could not open the link. ' + SysErrorMessage(ErrorCode), mbError, MB_OK);
 end;
 
 procedure InitializeWizard;
@@ -172,6 +174,7 @@ var
   Value: String;
   HeaderInset: Integer;
   WelcomeText: TNewLinkLabel;
+  AsusSoftwareText: TNewLinkLabel;
   IconNotice: TNewStaticText;
 begin
   HeaderInset := ScaleX(12);
@@ -189,14 +192,28 @@ begin
   WelcomeText.UseVisualStyle := HighContrastActive;
   WelcomeText.Caption := SetupMessage(msgWelcomeLabel2) + #13#10#13#10 +
     '<a href="{#AppURL}">GitHub</a>' + #13#10#13#10 + SetupMessage(msgClickNext);
-  WelcomeText.OnLinkClick := @OpenGitHub;
+  WelcomeText.OnLinkClick := @OpenSetupLink;
   WelcomeText.AdjustHeight;
   WizardForm.WelcomeLabel2.Visible := False;
+
+  AsusSoftwarePage := CreateCustomPage(wpWelcome, 'ASUS software and artwork',
+    'Review the terms supplied with your ASUS software.');
+  AsusSoftwareText := TNewLinkLabel.Create(AsusSoftwarePage);
+  AsusSoftwareText.Parent := AsusSoftwarePage.Surface;
+  AsusSoftwareText.AutoSize := False;
+  AsusSoftwareText.Width := AsusSoftwarePage.SurfaceWidth;
+  AsusSoftwareText.UseVisualStyle := HighContrastActive;
+  AsusSoftwareText.Caption := 'This independent utility uses an undocumented interface in your installed Armoury Crate service.' + #13#10#13#10 +
+    'If you enable ASUS mode icons, setup copies and recolors artwork locally from the installed ASUS software. ' +
+    'The ASUS artwork is outside the project''s MIT license.' + #13#10#13#10 +
+    '<a href="{#ASUSTermsURL}">View ASUS''s general software license</a>';
+  AsusSoftwareText.OnLinkClick := @OpenSetupLink;
+  AsusSoftwareText.AdjustHeight;
 
   RequestedPosition := ExpandConstant('{param:MenuPosition|}');
   Value := RequestedPosition;
   if Value = '' then Value := ReadPlacement;
-  PlacementPage := CreateInputOptionPage(wpWelcome, 'Hotkeys and desktop right-click menu',
+  PlacementPage := CreateInputOptionPage(AsusSoftwarePage.ID, 'Hotkeys and desktop right-click menu',
     'Choose whether to enable hotkeys and add the Armoury Crate Modes submenu.', '', True, False);
   HotkeysCheck := TNewCheckBox.Create(PlacementPage);
   HotkeysCheck.Parent := PlacementPage.Surface;
@@ -275,7 +292,8 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = PlacementPage.ID) and (RequestedPosition <> '') and WizardSilent;
+  Result := WizardSilent and ((PageID = AsusSoftwarePage.ID) or
+    ((PageID = PlacementPage.ID) and (RequestedPosition <> '')));
 end;
 
 function SelectedPlacement: String;

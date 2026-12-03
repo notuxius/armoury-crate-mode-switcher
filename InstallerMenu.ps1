@@ -35,6 +35,63 @@ function Register-AsusModeDesktopMenu {
     }
 }
 
+function Show-AsusSoftwareNotice {
+    param([Drawing.Icon]$Icon)
+
+    $page = New-Object AsusModeSetupDialog
+    try {
+        $page.Text = 'ASUS software and artwork'
+        $page.Icon = $Icon
+        $page.Font = [Drawing.Font]::new('Segoe UI', 10)
+        $page.AutoScaleDimensions = [Drawing.SizeF]::new(96, 96)
+        $page.AutoScaleMode = 'Dpi'
+        $page.ClientSize = [Drawing.Size]::new(490, 272)
+        $page.FormBorderStyle = 'FixedDialog'
+        $page.StartPosition = 'CenterScreen'
+        $page.MaximizeBox = $false
+        $page.MinimizeBox = $false
+
+        $notice = New-Object Windows.Forms.Label
+        $notice.Text = 'Review the terms supplied with your ASUS software.' + [Environment]::NewLine + [Environment]::NewLine +
+            'This independent utility uses an undocumented interface in your installed Armoury Crate service.' + [Environment]::NewLine + [Environment]::NewLine +
+            "If you enable ASUS mode icons, setup copies and recolors artwork locally from the installed ASUS software. The ASUS artwork is outside the project's MIT license."
+        $notice.Location = [Drawing.Point]::new(20, 18)
+        $notice.Size = [Drawing.Size]::new(450, 150)
+
+        $terms = New-Object Windows.Forms.LinkLabel
+        $terms.Text = "View ASUS's general software license"
+        $terms.Location = [Drawing.Point]::new(20, 174)
+        $terms.AutoSize = $true
+        $terms.Links.Clear()
+        [void]$terms.Links.Add(0, $terms.Text.Length, 'https://livechat.asus.com/plugin/static/ASUS_EULA_20251023.pdf#page=1')
+        $terms.Add_LinkClicked({
+            param($sender, $eventArgs)
+            try {
+                Start-Process -FilePath ([string]$eventArgs.Link.LinkData) -ErrorAction Stop
+            } catch {
+                [void][Windows.Forms.MessageBox]::Show($sender.FindForm(), 'Could not open the ASUS software license.', 'Setup')
+            }
+        })
+
+        $next = New-Object Windows.Forms.Button
+        $next.Text = '&Next'
+        $next.Location = [Drawing.Point]::new(254, 220)
+        $next.Size = [Drawing.Size]::new(100, 32)
+        $next.DialogResult = 'OK'
+        $cancel = New-Object Windows.Forms.Button
+        $cancel.Text = 'Cancel'
+        $cancel.Location = [Drawing.Point]::new(366, 220)
+        $cancel.Size = [Drawing.Size]::new(100, 32)
+        $cancel.DialogResult = 'Cancel'
+        $page.Controls.AddRange(@($notice, $terms, $next, $cancel))
+        $page.AcceptButton = $next
+        $page.CancelButton = $cancel
+        return $page.ShowDialog() -eq [Windows.Forms.DialogResult]::OK
+    } finally {
+        $page.Dispose()
+    }
+}
+
 function Show-AsusModeMenuOptions {
     param(
         [ValidateSet('Auto','Top','Bottom')][string]$DefaultPosition,
@@ -72,6 +129,7 @@ public class AsusModeSetupDialog : Form {
     $formIcon = $null
     try {
         $formIcon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'icons\App.ico'))
+        if (-not (Show-AsusSoftwareNotice -Icon $formIcon)) { return $null }
         $form.Icon = $formIcon
         $form.Text = 'Armoury Crate Mode Switcher Setup'
         $form.Font = New-Object Drawing.Font('Segoe UI', 10)

@@ -49,7 +49,7 @@ The Armoury Crate app window can remain closed after initialization, but its ser
 
 1. Install the ASUS prerequisites and open Armoury Crate once. Its Game Library right-click menu can remain disabled.
 2. Download `Armoury-Crate-Mode-Switcher-v*-Setup.exe` from the [latest GitHub release](https://github.com/notuxius/armoury-crate-mode-switcher/releases/latest).
-3. Sign in to the Windows administrator account that will use the shortcuts. Run the installer and approve the Windows setup prompt. On **Hotkeys and desktop right-click menu**, choose whether to enable hotkeys, show the submenu, and where to place it. On **Installation options**, set your shortcut and mode icon preferences. On **Ready to Install**, choose **Start with Windows** and **Start app after installation** before clicking **Install**. Setup applies the Windows startup choice and, if selected, starts the tray app before showing **Finish**.
+3. Sign in to the Windows administrator account that will use the shortcuts. Run the installer and approve the Windows setup prompt. Review **ASUS software and artwork**, which links to ASUS's general software license. On **Hotkeys and desktop right-click menu**, choose whether to enable hotkeys, show the submenu, and where to place it. On **Installation options**, set your shortcut and mode icon preferences. On **Ready to Install**, choose **Start with Windows** and **Start app after installation** before clicking **Install**. Setup applies the Windows startup choice and, if selected, starts the tray app before showing **Finish**.
 4. If Nilesoft is installed, hold Ctrl while right-clicking the desktop once to reload its configuration.
 5. Use the hotkeys, or right-click the desktop and open **Armoury Crate Modes**. On the default Windows 11 menu, choose **Show more options** first.
 
@@ -59,7 +59,7 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 
 ## Build
 
-Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.1` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.2` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
 
 ## Selection and troubleshooting
 
