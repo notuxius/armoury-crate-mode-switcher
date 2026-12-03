@@ -9,8 +9,44 @@ function Remove-AsusModeMenuCommands {
     return (($original -join ';') -replace '(\|;)+\|','|')
 }
 
-function Show-AsusModeMenuPosition {
-    param([ValidateSet('Auto','Top','Bottom')][string]$DefaultPosition = 'Auto')
+function Register-AsusModeDesktopMenu {
+    param(
+        [string]$Path,
+        [string]$Helper,
+        [ValidateSet('Auto','Top','Bottom')][string]$Position,
+        [bool]$Enabled
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -Path $Path -Force | Out-Null }
+    if (-not $Enabled) {
+        New-ItemProperty -LiteralPath $Path -Name LegacyDisable -Value '1' -PropertyType String -Force | Out-Null
+    }
+    New-ItemProperty -LiteralPath $Path -Name ASUSModeShortcuts -Value '1' -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $Path -Name MUIVerb -Value 'Armoury Crate Modes' -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $Path -Name Icon -Value ($Helper + ',0') -PropertyType String -Force | Out-Null
+    New-ItemProperty -LiteralPath $Path -Name SubCommands -Value 'ASUSModeShortcuts.Silent;ASUSModeShortcuts.Performance;ASUSModeShortcuts.Turbo' -PropertyType String -Force | Out-Null
+    if ($Position -eq 'Auto') {
+        Remove-ItemProperty -LiteralPath $Path -Name Position -ErrorAction SilentlyContinue
+    } else {
+        New-ItemProperty -LiteralPath $Path -Name Position -Value $Position -PropertyType String -Force | Out-Null
+    }
+    New-ItemProperty -LiteralPath $Path -Name ASUSModeShortcutsPosition -Value $Position -PropertyType String -Force | Out-Null
+    if ($Enabled -and (Get-Item -LiteralPath $Path).GetValueNames() -contains 'LegacyDisable') {
+        Remove-ItemProperty -LiteralPath $Path -Name LegacyDisable
+    }
+}
+
+function Show-AsusModeMenuOptions {
+    param(
+        [ValidateSet('Auto','Top','Bottom')][string]$DefaultPosition,
+        [bool]$Enabled,
+        [bool]$Hotkeys,
+        [bool]$Startup,
+        [bool]$StartApp,
+        [bool]$DesktopShortcut,
+        [bool]$StartMenuShortcuts,
+        [bool]$ArmouryCrateIcons,
+        [bool]$ArmouryCrateIconsAvailable
+    )
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     # Hidden launchers must hide the console, not this installer-owned dialog.
@@ -36,57 +72,107 @@ public class AsusModeSetupDialog : Form {
     try {
         $formIcon = [Drawing.Icon]::new((Join-Path $PSScriptRoot 'icons\App.ico'))
         $form.Icon = $formIcon
-        $form.Text = 'Armory Crate Mode - Setup'
+        $form.Text = 'Armoury Crate Mode Switcher Setup'
         $form.Font = New-Object Drawing.Font('Segoe UI', 10)
         $form.AutoScaleDimensions = New-Object Drawing.SizeF(96,96)
         $form.AutoScaleMode = 'Dpi'
-        $form.ClientSize = New-Object Drawing.Size(490,276)
+        $form.ClientSize = New-Object Drawing.Size(490,474)
         $form.FormBorderStyle = 'FixedDialog'
         $form.StartPosition = 'CenterScreen'
         $form.MaximizeBox = $false
-        $form.MinimizeBox = $false
+        $form.MinimizeBox = $true
         $form.TopMost = $true
-        $label = New-Object Windows.Forms.Label
-        $label.Text = "Where should the Armoury Crate Modes submenu`r`nappear on the desktop right-click menu?"
-        $label.Location = New-Object Drawing.Point(20,18)
-        $label.Size = New-Object Drawing.Size(450,52)
+        $hotkeysCheck = New-Object Windows.Forms.CheckBox
+        $hotkeysCheck.Text = 'Enable &hotkeys (Ctrl+Alt+S/P/T)'
+        $hotkeysCheck.Location = New-Object Drawing.Point(20,18)
+        $hotkeysCheck.Size = New-Object Drawing.Size(450,30)
+        $hotkeysCheck.Checked = $Hotkeys
+        $hotkeysCheck.TabIndex = 0
+        $menu = New-Object Windows.Forms.CheckBox
+        $menu.Text = 'Add mode switcher to the &desktop right-click menu'
+        $menu.Location = New-Object Drawing.Point(20,48)
+        $menu.Size = New-Object Drawing.Size(450,30)
+        $menu.Checked = $Enabled
+        $menu.TabIndex = 1
+        $placement = New-Object Windows.Forms.Panel
+        $placement.Location = New-Object Drawing.Point(38,85)
+        $placement.Size = New-Object Drawing.Size(438,114)
+        $placement.TabIndex = 2
+        $placement.Visible = $Enabled
+        $menu.Tag = $placement
+        $menu.Add_CheckedChanged({ param($sender, $eventArgs) $sender.Tag.Visible = $sender.Checked })
         $auto = New-Object Windows.Forms.RadioButton
         $auto.Text = '&Automatic - above ArmouryCrate, or in its place'
-        $auto.Location = New-Object Drawing.Point(24,82)
-        $auto.Size = New-Object Drawing.Size(450,30)
+        $auto.Location = New-Object Drawing.Point(0,0)
+        $auto.Size = New-Object Drawing.Size(438,30)
         $auto.TabIndex = 0
         $auto.Checked = $DefaultPosition -eq 'Auto'
         $top = New-Object Windows.Forms.RadioButton
         $top.Text = '&Top of the desktop menu'
-        $top.Location = New-Object Drawing.Point(24,120)
-        $top.Size = New-Object Drawing.Size(440,30)
+        $top.Location = New-Object Drawing.Point(0,38)
+        $top.Size = New-Object Drawing.Size(438,30)
         $top.TabIndex = 1
         $bottom = New-Object Windows.Forms.RadioButton
         $bottom.Text = '&Bottom of the desktop menu'
-        $bottom.Location = New-Object Drawing.Point(24,158)
-        $bottom.Size = New-Object Drawing.Size(440,30)
+        $bottom.Location = New-Object Drawing.Point(0,76)
+        $bottom.Size = New-Object Drawing.Size(438,30)
         $bottom.TabIndex = 2
         $top.Checked = $DefaultPosition -eq 'Top'
         $bottom.Checked = $DefaultPosition -eq 'Bottom'
+        $options = @{}
+        $optionTop = 202
+        $tabIndex = 3
+        foreach ($option in @(
+            @{ Name = 'Startup'; Text = 'Start with Windows'; Checked = $Startup },
+            @{ Name = 'StartApp'; Text = 'Start app after installation'; Checked = $StartApp },
+            @{ Name = 'DesktopShortcut'; Text = 'Add a desktop short&cut'; Checked = $DesktopShortcut },
+            @{ Name = 'StartMenuShortcuts'; Text = 'Add Start &menu shortcuts'; Checked = $StartMenuShortcuts },
+            @{ Name = 'ArmouryCrateIcons'; Text = 'Use Armoury Crate mode &icons'; Checked = $ArmouryCrateIconsAvailable -and $ArmouryCrateIcons }
+        )) {
+            $check = New-Object Windows.Forms.CheckBox
+            $check.Text = $option.Text
+            $check.Location = [Drawing.Point]::new(20, $optionTop)
+            $check.Size = [Drawing.Size]::new(450, 28)
+            $check.TabIndex = $tabIndex
+            $check.Checked = $option.Checked
+            $options[$option.Name] = $check
+            $form.Controls.Add($check)
+            $optionTop += 30
+            $tabIndex++
+        }
+        $options.ArmouryCrateIcons.Enabled = $ArmouryCrateIconsAvailable
+        $notice = New-Object Windows.Forms.Label
+        $notice.Text = 'Unofficial utility for ASUS Armoury Crate. Independently maintained, with no affiliation, sponsorship, or endorsement from ASUS.'
+        $notice.Location = New-Object Drawing.Point(20,356)
+        $notice.Size = New-Object Drawing.Size(450,48)
         $install = New-Object Windows.Forms.Button
         $install.Text = '&Install'
-        $install.Location = New-Object Drawing.Point(254,225)
+        $install.Location = New-Object Drawing.Point(254,422)
         $install.Size = New-Object Drawing.Size(100,32)
         $install.DialogResult = 'OK'
-        $install.TabIndex = 3
+        $install.TabIndex = $tabIndex
         $cancel = New-Object Windows.Forms.Button
         $cancel.Text = 'Cancel'
-        $cancel.Location = New-Object Drawing.Point(366,225)
+        $cancel.Location = New-Object Drawing.Point(366,422)
         $cancel.Size = New-Object Drawing.Size(100,32)
         $cancel.DialogResult = 'Cancel'
-        $cancel.TabIndex = 4
-        $form.Controls.AddRange(@($label,$auto,$top,$bottom,$install,$cancel))
+        $cancel.TabIndex = $tabIndex + 1
+        $placement.Controls.AddRange(@($auto,$top,$bottom))
+        $form.Controls.AddRange(@($hotkeysCheck,$menu,$placement,$notice,$install,$cancel))
         $form.AcceptButton = $install
         $form.CancelButton = $cancel
         if ($form.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { return $null }
-        if ($auto.Checked) { return 'Auto' }
-        if ($bottom.Checked) { return 'Bottom' }
-        return 'Top'
+        $position = if ($top.Checked) { 'Top' } elseif ($bottom.Checked) { 'Bottom' } else { 'Auto' }
+        return [pscustomobject]@{
+            Position = $position
+            Enabled = $menu.Checked
+            Hotkeys = $hotkeysCheck.Checked
+            Startup = $options.Startup.Checked
+            StartApp = $options.StartApp.Checked
+            DesktopShortcut = $options.DesktopShortcut.Checked
+            StartMenuShortcuts = $options.StartMenuShortcuts.Checked
+            ArmouryCrateIcons = $options.ArmouryCrateIcons.Checked
+        }
     } finally {
         $form.Dispose()
         if ($formIcon) { $formIcon.Dispose() }

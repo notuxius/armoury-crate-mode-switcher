@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
@@ -19,6 +20,7 @@ internal static class Program {
     [STAThread]
     static int Main(string[] args) {
         long received = Stopwatch.GetTimestamp();
+        bool start = args.Length == 0 || (args.Length == 1 && args[0] == "--start");
         try {
             // The normal menu path only signals an already-running helper.
             if (args.Length == 2 && args[0] == "--request" && Array.IndexOf(Modes, args[1]) >= 0) {
@@ -31,6 +33,7 @@ internal static class Program {
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (start) { WatcherTask.Start(); return 0; }
             if (args.Length == 1 && args[0] == "--check") { ArmouryService.Check(); return 0; }
             if (args.Length == 1 && args[0] == "--refresh-menu") { ModeMenu.Refresh(); return 0; }
             if (args.Length == 1 && args[0] == "--clear-checkmark") { ModeMenu.Invalidate("Manual diagnostic"); return 0; }
@@ -52,7 +55,9 @@ internal static class Program {
             return 0;
         } catch (Exception error) {
             Log(error.ToString(), args.Length == 1 && args[0] == "--watch" ? "watcher-error.txt" : "last-result.txt");
-            if (args.Length > 0 && (args[0] == "--apply" || args[0] == "--request"))
+            if (start)
+                MessageBox.Show("Could not start Armoury Crate Mode Switcher.", "Armoury Crate Mode Switcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            else if (args.Length > 0 && (args[0] == "--apply" || args[0] == "--request"))
                 Application.Run(new ModeToast(ErrorMessage(error)));
             return 1;
         }
@@ -66,7 +71,8 @@ internal static class Program {
         long confirmed = Stopwatch.GetTimestamp();
         bool nativeShown = servicePopup || NativeAsusOsd.Show(mode);
         long feedback = Stopwatch.GetTimestamp();
-        Log("Armoury Crate service confirmed " + mode + (nativeShown ? "; ASUS native OSD observed" : "; ASUS native OSD unavailable")
+        string popupStatus = nativeShown ? "observed" : "unavailable";
+        Log("Armoury Crate service confirmed " + mode + "; ASUS native OSD " + popupStatus
             + "; DispatchMs=" + Milliseconds(received, started) + "; ConfirmMs=" + Milliseconds(started, confirmed)
             + "; OsdMs=" + Milliseconds(confirmed, feedback));
         try {
@@ -100,7 +106,128 @@ internal static class Program {
     }
 }
 
+internal static class WatcherTask {
+    const string Name = "ASUS Mode Checkmark Watcher";
+    const int InteractiveToken = 3;
+    const int UpdateDefinition = 4;
+    const int KeepPrincipalPermissions = 16;
+    const int IgnoreRegistrationTriggers = 32;
+    const int DaclSecurityInformation = 4;
+    const int LogonTrigger = 9;
+
+    static dynamic Root() {
+        dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+        scheduler.Connect();
+        return scheduler.GetFolder(@"\");
+    }
+
+    static dynamic GetOwnedTask(dynamic folder) {
+        dynamic task = folder.GetTask(Name);
+        dynamic definition = task.Definition;
+        string helper = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            @"ASUS Mode Shortcuts\AsusMode.exe");
+        if (definition.Actions.Count != 1 || definition.Actions[1].Type != 0 ||
+            !String.Equals((string)definition.Actions[1].Path, helper, StringComparison.OrdinalIgnoreCase) ||
+            (string)definition.Actions[1].Arguments != "--watch" || definition.Principal.LogonType != InteractiveToken)
+            throw new InvalidOperationException("The background task does not belong to Armoury Crate Mode Switcher.");
+
+        string account = definition.Principal.UserId;
+        SecurityIdentifier owner = account.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
+            ? new SecurityIdentifier(account) : (SecurityIdentifier)new NTAccount(account).Translate(typeof(SecurityIdentifier));
+        using (WindowsIdentity current = WindowsIdentity.GetCurrent())
+            if (!owner.Equals(current.User)) throw new InvalidOperationException("The background task belongs to another Windows account.");
+        return task;
+    }
+
+    static dynamic GetLogonTrigger(dynamic definition) {
+        if (definition.Triggers.Count != 1 || definition.Triggers[1].Type != LogonTrigger)
+            throw new InvalidOperationException("The background task does not have the expected sign-in trigger.");
+        return definition.Triggers[1];
+    }
+
+    internal static bool StartsWithWindows {
+        get {
+            dynamic task = GetOwnedTask(Root());
+            return GetLogonTrigger(task.Definition).Enabled;
+        }
+        set {
+            dynamic folder = Root();
+            dynamic task = GetOwnedTask(folder);
+            dynamic definition = task.Definition;
+            dynamic trigger = GetLogonTrigger(definition);
+            if ((bool)trigger.Enabled == value) return;
+            trigger.Enabled = value;
+            // The task itself stays enabled so it can still run from Start.
+            folder.RegisterTaskDefinition(Name, definition, UpdateDefinition | KeepPrincipalPermissions | IgnoreRegistrationTriggers,
+                definition.Principal.UserId, null, InteractiveToken, task.GetSecurityDescriptor(DaclSecurityInformation));
+        }
+    }
+
+    internal static void Start() {
+        dynamic task = GetOwnedTask(Root());
+        task.Run(null);
+    }
+}
+
 internal static class ModeMenu {
+    internal const string SelectionMark = "  \u2713";
+    const string DesktopMenuKey = @"Software\Classes\Directory\Background\shell\ArmouryCrateModes";
+    const string DisabledValue = "LegacyDisable";
+    const string SavedPositionValue = "ASUSModeShortcutsPosition";
+    const string NativePositionValue = "Position";
+    [DllImport("shell32.dll")]
+    static extern void SHChangeNotify(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    static RegistryKey OpenDesktopMenu(bool writable) {
+        RegistryKey key = Registry.LocalMachine.OpenSubKey(DesktopMenuKey, writable);
+        if (key != null && Equals(key.GetValue("ASUSModeShortcuts"), "1")) return key;
+        if (key != null) key.Dispose();
+        throw new InvalidOperationException("The Armoury Crate Modes desktop menu is not installed.");
+    }
+
+    internal static bool DesktopMenuEnabled {
+        get {
+            using (RegistryKey key = OpenDesktopMenu(false))
+                return key.GetValue(DisabledValue) == null;
+        }
+        set {
+            using (RegistryKey key = OpenDesktopMenu(true)) {
+                if (value) key.DeleteValue(DisabledValue, false);
+                else key.SetValue(DisabledValue, "1", RegistryValueKind.String);
+            }
+            NotifyDesktopMenuChanged();
+        }
+    }
+
+    internal static string DesktopMenuPosition {
+        get {
+            using (RegistryKey key = OpenDesktopMenu(false)) {
+                string position = key.GetValue(SavedPositionValue) as string;
+                return position == "Top" || position == "Bottom" ? position : "Auto";
+            }
+        }
+        set {
+            if (value != "Auto" && value != "Top" && value != "Bottom")
+                throw new ArgumentOutOfRangeException("value");
+            using (RegistryKey key = OpenDesktopMenu(true)) {
+                string previous = key.GetValue(NativePositionValue) as string;
+                SetNativeMenuPosition(key, value == "Auto" ? null : value);
+                try { key.SetValue(SavedPositionValue, value, RegistryValueKind.String); }
+                catch { SetNativeMenuPosition(key, previous); throw; }
+            }
+            NotifyDesktopMenuChanged();
+        }
+    }
+
+    static void SetNativeMenuPosition(RegistryKey key, string position) {
+        if (position == null) key.DeleteValue(NativePositionValue, false);
+        else key.SetValue(NativePositionValue, position, RegistryValueKind.String);
+    }
+
+    static void NotifyDesktopMenuChanged() {
+        SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+    }
+
     static void Locked(Action action) {
         using (var gate = new System.Threading.Mutex(false, @"Local\ASUSModeMenuState")) {
             bool owned = false;
@@ -139,17 +266,30 @@ internal static class ModeMenu {
         });
     }
     static void RefreshCore(string selected) {
+        using (RegistryKey commands = Registry.LocalMachine.OpenSubKey(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell")) {
+            if (commands != null && RefreshCommands(commands, selected)) NotifyDesktopMenuChanged();
+        }
+    }
+
+    static bool RefreshCommands(RegistryKey commands, string selected) {
+        string iconValue = TrayColors.UsesDarkTheme("AppsUseLightTheme") ? "IconDark" : "IconLight";
+        bool iconChanged = false;
         foreach (string mode in Program.Modes) {
-            using (RegistryKey entry = Registry.LocalMachine.OpenSubKey(
-                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\CommandStore\shell\ASUSModeShortcuts." + mode, true)) {
+            using (RegistryKey entry = commands.OpenSubKey("ASUSModeShortcuts." + mode, true)) {
                 if (entry == null || (string)entry.GetValue("ASUSModeShortcuts", "") != "1") continue;
-                // Keep the installed icon; the checkmark is alongside the selected mode's label.
                 // This reflects Armoury Crate service state, not raw firmware telemetry.
-                string label = mode == selected ? mode + "  \u2713" : mode;
+                string label = mode == selected ? mode + SelectionMark : mode;
                 if (!String.Equals(entry.GetValue("MUIVerb") as string, label)) entry.SetValue("MUIVerb", label);
                 if (!String.Equals(entry.GetValue("") as string, label)) entry.SetValue("", label);
+                string path = entry.GetValue(iconValue) as string;
+                if (!String.IsNullOrEmpty(path) && !String.Equals(entry.GetValue("Icon") as string, path + ",0")) {
+                    entry.SetValue("Icon", path + ",0");
+                    iconChanged = true;
+                }
             }
         }
+        return iconChanged;
     }
 }
 
@@ -222,7 +362,10 @@ internal sealed class ModeRequests : IDisposable {
         } finally { mutex.ReleaseMutex(); }
     }
 
-    internal bool Publish(int mode, long received) { return Publish(slot, gate, Signal, mode, received); }
+    internal void Request(int mode) {
+        if (!Publish(slot, gate, Signal, mode, Stopwatch.GetTimestamp()))
+            Program.Log("The mode request slot was busy.", "watcher-error.txt");
+    }
 
     internal int Take(out long received) {
         received = 0;
@@ -248,34 +391,53 @@ internal sealed class ModeRequests : IDisposable {
 
 // A message-only window registers the three hotkeys; it never takes focus.
 internal sealed class ModeHotkeys : NativeWindow, IDisposable {
+    const string EnabledValue = "HotkeysEnabled";
     static readonly uint[] Keys = { 0x53, 0x50, 0x54 };
     readonly ModeRequests requests;
-    readonly bool[] registered = new bool[3];
+    readonly bool[] registered = new bool[Keys.Length];
+    internal event Action EnabledChanged;
     [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
     internal ModeHotkeys(ModeRequests requests) {
         this.requests = requests;
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(Program.StateKey))
+            Enabled = key == null || !Equals(key.GetValue(EnabledValue), 0);
         CreateHandle(new CreateParams { Caption = "ASUS Mode Hotkeys", Parent = new IntPtr(-3) });
         RegisterMissing();
     }
+    internal bool Enabled { get; private set; }
+    internal void SetEnabled(bool enabled) {
+        using (RegistryKey key = Registry.CurrentUser.CreateSubKey(Program.StateKey))
+            key.SetValue(EnabledValue, enabled ? 1 : 0, RegistryValueKind.DWord);
+        Enabled = enabled;
+        if (enabled) RegisterMissing();
+        else UnregisterAll();
+        if (EnabledChanged != null) EnabledChanged();
+    }
     internal void RegisterMissing() {
-        for (int i = 0; i < 3; i++)
+        if (!Enabled) return;
+        for (int i = 0; i < Keys.Length; i++)
             if (!registered[i]) registered[i] = RegisterHotKey(Handle, i + 1, 0x4003, Keys[i]);
     }
-    internal bool AllRegistered { get { return registered[0] && registered[1] && registered[2]; } }
+    internal bool NeedsRetry { get { return Enabled && !(registered[0] && registered[1] && registered[2]); } }
     internal string Status {
-        get { return "S=" + registered[0] + ", P=" + registered[1] + ", T=" + registered[2]; }
+        get { return Enabled ? "S=" + registered[0] + ", P=" + registered[1] + ", T=" + registered[2] : "disabled"; }
     }
     protected override void WndProc(ref Message message) {
-        if (message.Msg == 0x0312) {
+        if (Enabled && message.Msg == 0x0312) {
             int index = message.WParam.ToInt32() - 1;
-            if (index >= 0 && index < 3 && !requests.Publish(index, Stopwatch.GetTimestamp()))
-                Program.Log("The mode request slot was busy.", "watcher-error.txt");
+            if (index >= 0 && index < Keys.Length && registered[index]) requests.Request(index);
         }
         base.WndProc(ref message);
     }
+    void UnregisterAll() {
+        for (int i = 0; i < Keys.Length; i++) {
+            if (registered[i]) UnregisterHotKey(Handle, i + 1);
+            registered[i] = false;
+        }
+    }
     public void Dispose() {
-        for (int i = 0; i < 3; i++) if (registered[i]) UnregisterHotKey(Handle, i + 1);
+        UnregisterAll();
         DestroyHandle();
     }
 }
@@ -288,10 +450,12 @@ internal sealed class ModeWatcher : ApplicationContext {
     readonly WindowsFormsSynchronizationContext ui = new WindowsFormsSynchronizationContext();
     readonly ModeRequests requests;
     readonly RegistryModeWatch registryWatch;
+    readonly RegistryModeWatch themeWatch;
     readonly RegisteredWaitHandle stopWait;
     readonly Thread worker;
     readonly ModeHotkeys hotkeys;
     readonly int pid;
+    ModeTray tray;
     string lastHotkeyStatus;
     ModeToast errorToast;
     bool serviceAvailable;
@@ -303,7 +467,9 @@ internal sealed class ModeWatcher : ApplicationContext {
             using (Process self = Process.GetCurrentProcess()) pid = self.Id;
             requests = new ModeRequests();
             hotkeys = new ModeHotkeys(requests);
+            hotkeys.EnabledChanged += UpdateStatus;
             registryWatch = new RegistryModeWatch(ArmouryService.OpenModeKey, delegate { Post(OnRegistryChange); });
+            themeWatch = new RegistryModeWatch(TrayColors.OpenThemeKey, delegate { Post(OnThemeChange); });
             stopWait = ThreadPool.RegisterWaitForSingleObject(stop, delegate { Post(ExitThread); }, null, Timeout.Infinite, true);
             worker = new Thread(RunRequests) { IsBackground = true, Name = "ASUS mode requests" };
             worker.SetApartmentState(ApartmentState.STA);
@@ -348,19 +514,36 @@ internal sealed class ModeWatcher : ApplicationContext {
         if (status != lastHotkeyStatus && Program.Log("Fast request listener active; hotkeys " + status
                 + "; PID=" + pid + "; tracking Armoury Crate service state", "watcher-status.txt"))
             lastHotkeyStatus = status;
-        retryTimer.Enabled = !hotkeys.AllRegistered || status != lastHotkeyStatus;
+        retryTimer.Enabled = hotkeys.NeedsRetry || status != lastHotkeyStatus;
     }
 
     void CheckHealth() {
         serviceAvailable = ArmouryService.IsAvailable();
         registryWatch.EnsureRegistered();
+        themeWatch.EnsureRegistered();
+        RefreshTray();
         Program.RefreshMenuSafely(serviceAvailable, true);
     }
 
     void OnRegistryChange() {
         registryWatch.Rearm();
+        RefreshTray();
         Program.RefreshMenuSafely(serviceAvailable);
     }
+
+    void OnThemeChange() {
+        themeWatch.Rearm();
+        RefreshTray();
+        Program.RefreshMenuSafely(serviceAvailable, true);
+    }
+
+    void RefreshTray() {
+        try {
+            if (tray == null) tray = new ModeTray(requests.Request, delegate { Post(ExitThread); }, hotkeys);
+            tray.Update(serviceAvailable ? ArmouryService.CurrentMode() : "", serviceAvailable);
+        } catch (Exception error) { Program.Log(error.ToString(), "watcher-error.txt"); }
+    }
+
     internal static void Stop() {
         try { using (var signal = EventWaitHandle.OpenExisting(@"Local\ASUSModeCheckmarkStop")) signal.Set(); }
         catch (WaitHandleCannotBeOpenedException) { }
@@ -372,6 +555,8 @@ internal sealed class ModeWatcher : ApplicationContext {
             healthTimer.Dispose();
             retryTimer.Dispose();
             if (registryWatch != null) registryWatch.Dispose();
+            if (themeWatch != null) themeWatch.Dispose();
+            if (tray != null) tray.Dispose();
             if (errorToast != null) errorToast.Dispose();
             if (hotkeys != null) hotkeys.Dispose();
             ui.Dispose();
@@ -382,6 +567,672 @@ internal sealed class ModeWatcher : ApplicationContext {
             }
         }
         base.Dispose(disposing);
+    }
+}
+
+internal sealed class ModeTray : IDisposable {
+    const uint ImageIcon = 1;
+    const uint LoadFromFile = 0x0010;
+    readonly NotifyIcon notification = new NotifyIcon();
+    readonly ContextMenuStrip modeMenu = CreateMenu();
+    readonly ContextMenuStrip actionMenu = CreateMenu(tintImages: true);
+    readonly NativeWindow menuOwner = new NativeWindow();
+    readonly Icon[,] modeIcons = new Icon[Program.Modes.Length, 2];
+    readonly Image[,] menuImages = new Image[Program.Modes.Length, 2];
+    readonly Bitmap settingsImage, exitImage;
+    readonly Icon appIcon;
+    readonly Font menuFont;
+    readonly ModeHotkeys hotkeys;
+    SettingsWindow settings;
+    IntPtr taskbar;
+    int selected = -1;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr LoadImage(IntPtr module, string path, uint type, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    static extern bool DestroyIcon(IntPtr icon);
+
+    internal ModeTray(Action<int> requestMode, Action exit, ModeHotkeys hotkeys) {
+        this.hotkeys = hotkeys;
+        try {
+            menuFont = SystemFonts.MenuFont;
+            modeMenu.Font = actionMenu.Font = menuFont;
+            string executable = typeof(ModeTray).Assembly.Location;
+            string iconFolder = Path.Combine(Path.GetDirectoryName(executable), "icons");
+            appIcon = Icon.ExtractAssociatedIcon(executable) ?? (Icon)SystemIcons.Application.Clone();
+            Size iconSize = SystemInformation.SmallIconSize;
+            for (int i = 0; i < Program.Modes.Length; i++) {
+                int index = i;
+                string mode = Program.Modes[i];
+                for (int theme = 0; theme < 2; theme++) {
+                    string path = Path.Combine(iconFolder, mode + (theme == 0 ? "-light-asus6.ico" : "-dark-asus6.ico"));
+                    Icon themedIcon = LoadModeIcon(path, iconSize);
+                    using (Icon icon = themedIcon ?? LoadModeIcon(Path.Combine(iconFolder, mode + "-menu-asus6.ico"), iconSize)) {
+                        if (icon == null) continue;
+                        menuImages[i, theme] = icon.ToBitmap();
+                        modeIcons[i, theme] = (themedIcon == null ? null : CreateTrayIcon(path, iconSize)) ?? (Icon)icon.Clone();
+                    }
+                }
+                modeMenu.Items.Add(mode, null, delegate { requestMode(index); });
+            }
+            modeMenu.Opening += delegate {
+                modeMenu.ShowCheckMargin = HasNilesoftShell();
+                UpdateModeSelection(TrayColors.UsesDarkTheme("SystemUsesLightTheme") ? 1 : 0);
+            };
+            settingsImage = new Bitmap(iconSize.Width, iconSize.Height);
+            exitImage = new Bitmap(iconSize.Width, iconSize.Height);
+            DrawActionImage(settingsImage, settings: true);
+            DrawActionImage(exitImage, settings: false);
+            // Show Settings once the tray popup has released its menu focus.
+            actionMenu.Items.Add("Settings", settingsImage, delegate { actionMenu.BeginInvoke((Action)OpenSettings); });
+            actionMenu.Items.Add("Exit", exitImage, delegate { exit(); });
+            actionMenu.Opening += delegate { modeMenu.Close(); };
+            notification.ContextMenuStrip = actionMenu;
+            notification.MouseClick += ShowModes;
+        } catch { Dispose(); throw; }
+    }
+
+    static Icon LoadModeIcon(string path, Size size) {
+        // The installed ICOs contain small PNG frames. Let Windows decode them.
+        return CopyAndDestroyIcon(LoadImage(IntPtr.Zero, path, ImageIcon, size.Width, size.Height, LoadFromFile));
+    }
+
+    static Icon CreateTrayIcon(string path, Size size) {
+        const int artworkSize = 256;
+        const int strokeRadius = 4;
+        const int referenceExtent = 214;
+        using (Icon artwork = LoadModeIcon(path, new Size(artworkSize, artworkSize))) {
+            if (artwork == null) return null;
+            using (Bitmap source = artwork.ToBitmap())
+            using (var frame = new Bitmap(size.Width, size.Height)) {
+                Rectangle bounds;
+                Color ink;
+                byte[,] mask = ThickenTrayArtwork(source, strokeRadius, out bounds, out ink);
+                if (ink.A == 0) return null;
+
+                // Keep a common scale for the ASUS symbols and leave one pixel clear at 16 px.
+                int paddedExtent = Math.Max(referenceExtent, Math.Max(bounds.Width, bounds.Height)) + 2 * strokeRadius;
+                double pixelsPerSample = paddedExtent / (Math.Min(size.Width, size.Height) * 0.875);
+                double left = bounds.Left + (bounds.Width - size.Width * pixelsPerSample) / 2;
+                double top = bounds.Top + (bounds.Height - size.Height * pixelsPerSample) / 2;
+                for (int y = 0; y < size.Height; y++) {
+                    double y1 = top + y * pixelsPerSample, y2 = y1 + pixelsPerSample;
+                    for (int x = 0; x < size.Width; x++) {
+                        double x1 = left + x * pixelsPerSample, x2 = x1 + pixelsPerSample;
+                        double coverage = 0;
+                        for (int sy = Math.Max(0, (int)Math.Floor(y1)); sy < Math.Min(mask.GetLength(0), Math.Ceiling(y2)); sy++) {
+                            double row = Math.Min(sy + 1, y2) - Math.Max(sy, y1);
+                            for (int sx = Math.Max(0, (int)Math.Floor(x1)); sx < Math.Min(mask.GetLength(1), Math.Ceiling(x2)); sx++) {
+                                double column = Math.Min(sx + 1, x2) - Math.Max(sx, x1);
+                                coverage += mask[sy, sx] * row * column;
+                            }
+                        }
+                        int alpha = (int)Math.Round(coverage / (pixelsPerSample * pixelsPerSample));
+                        frame.SetPixel(x, y, Color.FromArgb(alpha, ink));
+                    }
+                }
+                return CopyAndDestroyIcon(frame.GetHicon());
+            }
+        }
+    }
+
+    static byte[,] ThickenTrayArtwork(Bitmap source, int radius, out Rectangle bounds, out Color ink) {
+        var mask = new byte[source.Height + 2 * radius, source.Width + 2 * radius];
+        var stroke = new int[2 * radius + 1];
+        for (int row = 0; row < stroke.Length; row++) {
+            int offset = row - radius;
+            stroke[row] = (int)Math.Sqrt(radius * radius - offset * offset);
+        }
+
+        bounds = Rectangle.Empty;
+        ink = Color.Empty;
+        for (int y = 0; y < source.Height; y++) {
+            for (int x = 0; x < source.Width; x++) {
+                Color pixel = source.GetPixel(x, y);
+                if (pixel.A == 0) continue;
+                if (pixel.A > ink.A) ink = pixel;
+                int centerX = x + radius;
+                var pixelBounds = new Rectangle(centerX, y + radius, 1, 1);
+                bounds = bounds.IsEmpty ? pixelBounds : Rectangle.Union(bounds, pixelBounds);
+                for (int row = 0; row < stroke.Length; row++) {
+                    for (int sx = centerX - stroke[row]; sx <= centerX + stroke[row]; sx++) {
+                        mask[y + row, sx] = Math.Max(mask[y + row, sx], pixel.A);
+                    }
+                }
+            }
+        }
+        return mask;
+    }
+
+    static Icon CopyAndDestroyIcon(IntPtr handle) {
+        if (handle == IntPtr.Zero) return null;
+        try { using (Icon borrowed = Icon.FromHandle(handle)) return (Icon)borrowed.Clone(); }
+        finally { DestroyIcon(handle); }
+    }
+
+    static void DrawActionImage(Bitmap image, bool settings) {
+        using (Graphics graphics = Graphics.FromImage(image)) {
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.ScaleTransform(image.Width / 16f, image.Height / 16f);
+            using (var pen = new Pen(Color.Black, 1.5f) { LineJoin = LineJoin.Round }) {
+                if (settings) {
+                    graphics.DrawPolygon(pen, new[] {
+                        new PointF(8f, 1.7f), new PointF(13.5f, 4.8f), new PointF(13.5f, 11.2f),
+                        new PointF(8f, 14.3f), new PointF(2.5f, 11.2f), new PointF(2.5f, 4.8f)
+                    });
+                    graphics.DrawEllipse(pen, 5.7f, 5.7f, 4.6f, 4.6f);
+                } else {
+                    graphics.DrawLines(pen, new[] {
+                        new PointF(8.5f, 4.5f), new PointF(8.5f, 2.5f), new PointF(2.5f, 2.5f),
+                        new PointF(2.5f, 13.5f), new PointF(8.5f, 13.5f), new PointF(8.5f, 11.5f)
+                    });
+                    graphics.DrawLine(pen, 5.5f, 8f, 14f, 8f);
+                    graphics.DrawLines(pen, new[] { new PointF(11f, 5f), new PointF(14f, 8f), new PointF(11f, 11f) });
+                }
+            }
+        }
+    }
+
+    static ContextMenuStrip CreateMenu(bool tintImages = false) {
+        var menu = new ContextMenuStrip {
+            ShowImageMargin = true,
+            ImageScalingSize = SystemInformation.SmallIconSize
+        };
+        menu.Opening += delegate {
+            var colors = new TrayColors();
+            menu.Renderer = new TrayMenuRenderer(colors, tintImages);
+            menu.ForeColor = colors.HighContrast ? Color.Empty : colors.Text;
+        };
+        return menu;
+    }
+
+    static bool HasNilesoftShell() {
+        try {
+            string dll = Registry.GetValue(@"HKEY_CLASSES_ROOT\CLSID\{BAE3934B-8A6A-4BFB-81BD-3FC599A1BAF1}\InprocServer32",
+                "", null) as string;
+            if (String.IsNullOrWhiteSpace(dll)) return false;
+            dll = Environment.ExpandEnvironmentVariables(dll).Trim().Trim('"');
+            if (!File.Exists(dll) || !File.Exists(Path.Combine(Path.GetDirectoryName(dll), "shell.nss"))) return false;
+
+            var version = FileVersionInfo.GetVersionInfo(dll);
+            return version.FileMajorPart > 1 || (version.FileMajorPart == 1 && version.FileMinorPart >= 9);
+        } catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.Security.SecurityException) { return false; }
+    }
+
+    void OpenSettings() {
+        if (settings != null && !settings.IsDisposed) {
+            settings.Activate();
+            return;
+        }
+        settings = new SettingsWindow(appIcon, hotkeys);
+        settings.Show();
+        settings.Activate();
+    }
+
+    void ShowModes(object sender, MouseEventArgs click) {
+        if (click.Button != MouseButtons.Left) return;
+        actionMenu.Close();
+        // Give the popup a foreground owner so the menu loop sees Escape and outside clicks.
+        if (menuOwner.Handle == IntPtr.Zero) menuOwner.CreateHandle(new CreateParams());
+        SetForegroundWindow(menuOwner.Handle);
+        modeMenu.Show(Cursor.Position, ToolStripDropDownDirection.AboveLeft);
+    }
+
+    internal void Update(string mode, bool serviceAvailable) {
+        int theme = TrayColors.UsesDarkTheme("SystemUsesLightTheme") ? 1 : 0;
+        selected = serviceAvailable ? Array.IndexOf(Program.Modes, mode) : -1;
+        notification.Icon = selected >= 0 ? modeIcons[selected, theme] ?? appIcon : appIcon;
+        string status = serviceAvailable ? "No supported mode selected" : "Service unavailable";
+        if (selected >= 0) status = mode;
+        notification.Text = "Armoury Crate Mode Switcher: " + status;
+        UpdateModeSelection(theme);
+
+        // Re-register even if the elevated watcher missed Explorer's restart broadcast.
+        IntPtr currentTaskbar = FindWindow("Shell_TrayWnd", null);
+        if (currentTaskbar != taskbar) {
+            notification.Visible = false;
+            notification.Visible = currentTaskbar != IntPtr.Zero;
+            taskbar = currentTaskbar;
+        }
+    }
+
+    void UpdateModeSelection(int theme) {
+        for (int i = 0; i < modeMenu.Items.Count; i++) {
+            var item = (ToolStripMenuItem)modeMenu.Items[i];
+            item.Image = menuImages[i, theme];
+            item.Checked = i == selected;
+            string label = Program.Modes[i];
+            item.Text = item.Checked && !modeMenu.ShowCheckMargin ? label + ModeMenu.SelectionMark : label;
+        }
+    }
+
+    public void Dispose() {
+        notification.Dispose();
+        modeMenu.Dispose();
+        actionMenu.Dispose();
+        if (settingsImage != null) settingsImage.Dispose();
+        if (exitImage != null) exitImage.Dispose();
+        if (settings != null) settings.Dispose();
+        menuOwner.DestroyHandle();
+        foreach (Image image in menuImages) if (image != null) image.Dispose();
+        foreach (Icon icon in modeIcons) if (icon != null) icon.Dispose();
+        if (appIcon != null) appIcon.Dispose();
+        if (menuFont != null) menuFont.Dispose();
+    }
+}
+
+internal sealed class TrayColors {
+    const string PersonalizeKey = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    internal readonly bool HighContrast = SystemInformation.HighContrast;
+    internal readonly bool Dark;
+    internal readonly Color Background, Border, Hover, Accent, Text;
+    internal readonly Color ControlFill, ControlHover, ControlPressed, ControlText, ControlOutline;
+
+    internal static RegistryKey OpenThemeKey() {
+        return Registry.CurrentUser.OpenSubKey(PersonalizeKey);
+    }
+
+    internal static bool UsesDarkTheme(string setting) {
+        if (SystemInformation.HighContrast) return SystemColors.MenuText.GetBrightness() >= 0.5f;
+        using (RegistryKey key = OpenThemeKey()) return key != null && Equals(key.GetValue(setting), 0);
+    }
+
+    internal TrayColors() {
+        if (HighContrast) {
+            Background = SystemColors.Menu;
+            Text = SystemColors.MenuText;
+            return;
+        }
+        Dark = UsesDarkTheme("SystemUsesLightTheme");
+        Background = Dark ? Color.FromArgb(41, 41, 41) : Color.FromArgb(250, 250, 250);
+        Border = Dark ? Color.FromArgb(69, 69, 69) : Color.FromArgb(211, 211, 211);
+        Hover = Dark ? Color.FromArgb(64, 64, 64) : Color.FromArgb(235, 235, 235);
+        Accent = Dark ? Color.FromArgb(255, 121, 145) : Color.FromArgb(184, 32, 69);
+        Text = Dark ? Color.FromArgb(245, 245, 245) : Color.FromArgb(30, 30, 30);
+        ControlFill = Dark ? Color.FromArgb(117, 117, 117) : Color.FromArgb(68, 68, 68);
+        ControlHover = Dark ? Color.FromArgb(108, 108, 108) : Color.FromArgb(84, 84, 84);
+        ControlPressed = Dark ? Color.FromArgb(96, 96, 96) : Color.FromArgb(54, 54, 54);
+        ControlText = Color.White;
+        ControlOutline = Dark ? Color.FromArgb(150, 150, 150) : Color.FromArgb(112, 112, 112);
+    }
+}
+
+internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
+    readonly TrayColors colors;
+    readonly bool tintImages;
+
+    internal TrayMenuRenderer(TrayColors colors, bool tintImages) {
+        this.colors = colors;
+        this.tintImages = tintImages;
+    }
+
+    protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e) {
+        if (!tintImages || e.Image == null) { base.OnRenderItemImage(e); return; }
+
+        Color ink = colors.HighContrast && e.Item.Selected ? SystemColors.HighlightText : colors.Text;
+        var tint = new ColorMatrix { Matrix40 = ink.R / 255f, Matrix41 = ink.G / 255f, Matrix42 = ink.B / 255f };
+        using (var attributes = new ImageAttributes()) {
+            attributes.SetColorMatrix(tint);
+            e.Graphics.DrawImage(e.Image, e.ImageRectangle, 0, 0, e.Image.Width, e.Image.Height, GraphicsUnit.Pixel, attributes);
+        }
+    }
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
+        if (colors.HighContrast) { base.OnRenderToolStripBackground(e); return; }
+        using (var brush = new SolidBrush(colors.Background)) e.Graphics.FillRectangle(brush, e.AffectedBounds);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
+        if (colors.HighContrast) { base.OnRenderToolStripBorder(e); return; }
+        using (var pen = new Pen(colors.Border)) e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+    }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
+        if (colors.HighContrast) { base.OnRenderMenuItemBackground(e); return; }
+        if (!e.Item.Selected) return;
+        // WinForms includes the left border in item bounds and stops before the right border.
+        var bounds = new Rectangle(1, 1, e.Item.Width - 1, e.Item.Height - 2);
+        using (var brush = new SolidBrush(colors.Hover)) e.Graphics.FillRectangle(brush, bounds);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) {
+        var menu = (ToolStripDropDownMenu)e.Item.Owner;
+        if (!menu.ShowCheckMargin) return;
+        Rectangle bounds = e.ImageRectangle;
+        // Nilesoft's bullet spans about one third of its icon cell and uses the text color.
+        float diameter = menu.ImageScalingSize.Height / 3f;
+        Color color = colors.HighContrast && e.Item.Selected ? SystemColors.HighlightText : colors.Text;
+        SmoothingMode previous = e.Graphics.SmoothingMode;
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var brush = new SolidBrush(color))
+            e.Graphics.FillEllipse(brush, bounds.X + (bounds.Width - diameter) / 2, bounds.Y + (bounds.Height - diameter) / 2,
+                diameter, diameter);
+        e.Graphics.SmoothingMode = previous;
+    }
+}
+
+internal sealed class SettingsWindow : Form {
+    readonly TrayColors colors = new TrayColors();
+    readonly TableLayoutPanel rows;
+    readonly Label status;
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+    internal SettingsWindow(Icon icon, ModeHotkeys hotkeys) {
+        Text = "Armoury Crate Mode Switcher Settings";
+        Icon = icon;
+        Font = SystemFonts.MenuFont;
+        ForeColor = colors.Text;
+        BackColor = colors.Background;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.Manual;
+        MinimumSize = new Size(SizeFromClientSize(new Size(340, 0)).Width, 0);
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        AutoSize = true;
+
+        rows = new TableLayoutPanel {
+            AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1, Padding = new Padding(8)
+        };
+        status = new Label {
+            AutoSize = true, Margin = new Padding(9, 6, 9, 4), Visible = false,
+            ForeColor = colors.HighContrast ? colors.Text : colors.Accent
+        };
+        AddOption("Enable &hotkeys", () => hotkeys.Enabled, hotkeys.SetEnabled);
+        AddDesktopMenuOptions();
+        AddOption("&Start with Windows", () => WatcherTask.StartsWithWindows, value => WatcherTask.StartsWithWindows = value);
+        rows.Controls.Add(status);
+        rows.Controls.Add(CreateFooter());
+        Controls.Add(rows);
+    }
+
+    Control CreateFooter() {
+        var footer = new TableLayoutPanel {
+            AutoSize = true, ColumnCount = 3,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 5, 0, 0)
+        };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var version = new Label {
+            Text = "ACMS v" + Application.ProductVersion, AutoSize = true,
+            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0)
+        };
+        var github = new LinkLabel {
+            Text = "&GitHub", AccessibleName = "ACMS on GitHub", AutoSize = true,
+            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0)
+        };
+        if (!colors.HighContrast) {
+            github.LinkColor = colors.Accent;
+            github.ActiveLinkColor = colors.Text;
+        }
+        github.LinkClicked += delegate {
+            try {
+                // Let the desktop shell open the browser under the signed-in user's token.
+                const int desktopWindow = 8, needDispatch = 1;
+                dynamic shellWindows = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+                object location = 0, root = null;
+                int handle;
+                dynamic desktop = shellWindows.FindWindowSW(ref location, ref root, desktopWindow, out handle, needDispatch);
+                desktop.Document.Application.ShellExecute("https://github.com/notuxius/armoury-crate-mode-switcher", "", "", "open", 1);
+            } catch (Exception error) {
+                ShowError(error, "Could not open GitHub.");
+            }
+        };
+        footer.Controls.Add(version, 0, 0);
+        footer.Controls.Add(github, 1, 0);
+        footer.Controls.Add(CreateCloseButton(), 2, 0);
+        return footer;
+    }
+
+    Button CreateCloseButton() {
+        var close = new Button {
+            Text = "&Close", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.Right, MinimumSize = new Size(88, 30),
+            Padding = new Padding(12, 2, 12, 2), Margin = Padding.Empty
+        };
+        close.Click += delegate { Close(); };
+        if (colors.HighContrast) return close;
+
+        close.FlatStyle = FlatStyle.Flat;
+        // Keep the dark-theme button edge visible when the fill dims.
+        close.FlatAppearance.BorderSize = colors.Dark ? 1 : 0;
+        close.FlatAppearance.BorderColor = colors.ControlFill;
+        close.BackColor = colors.ControlFill;
+        close.ForeColor = colors.ControlText;
+        close.FlatAppearance.MouseOverBackColor = colors.ControlHover;
+        close.FlatAppearance.MouseDownBackColor = colors.ControlPressed;
+        EventHandler updateShape = delegate {
+            int cut = (int)Math.Round(5 * close.DeviceDpi / 96.0);
+            int width = close.Width, height = close.Height;
+            using (var outline = new GraphicsPath()) {
+                outline.AddPolygon(new[] {
+                    new Point(0, 0), new Point(width - cut, 0), new Point(width, cut),
+                    new Point(width, height), new Point(cut, height), new Point(0, height - cut)
+                });
+                close.Region = new Region(outline);
+            }
+        };
+        close.SizeChanged += updateShape;
+        updateShape(close, EventArgs.Empty);
+        return close;
+    }
+
+    void AddDesktopMenuOptions() {
+        var placement = new FlowLayoutPanel {
+            AccessibleName = "Desktop right-click menu position", AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+            WrapContents = false, Margin = new Padding(24, 0, 0, 3)
+        };
+        CheckBox menu = AddOption("&Desktop right-click menu", () => ModeMenu.DesktopMenuEnabled, value => {
+            ModeMenu.DesktopMenuEnabled = value;
+            placement.Visible = value;
+        });
+        placement.Visible = menu.Checked;
+        rows.Controls.Add(placement);
+
+        string saved = null;
+        if (menu.Enabled) {
+            try { saved = ModeMenu.DesktopMenuPosition; }
+            catch (Exception error) { ShowError(error, "Some settings could not be loaded."); }
+        }
+        placement.Enabled = saved != null;
+        RadioButton selected = null;
+        var options = new[] {
+            new { Label = "&Automatic", Position = "Auto" },
+            new { Label = "&Top", Position = "Top" },
+            new { Label = "&Bottom", Position = "Bottom" }
+        };
+        foreach (var choice in options) {
+            RadioButton option = colors.HighContrast ? new RadioButton() : new SettingsRadioButton(colors);
+            option.Text = choice.Label;
+            option.Tag = choice.Position;
+            option.AutoSize = true;
+            placement.Controls.Add(option);
+            option.Checked = Equals(option.Tag, saved);
+            if (option.Checked) selected = option;
+            option.CheckedChanged += delegate {
+                if (!option.Checked || option == selected) return;
+                try {
+                    ModeMenu.DesktopMenuPosition = (string)option.Tag;
+                    selected = option;
+                    status.Visible = false;
+                } catch (Exception error) {
+                    selected.Checked = true;
+                    ShowError(error, "Could not save this setting.");
+                }
+            };
+        }
+    }
+
+    CheckBox AddOption(string label, Func<bool> read, Action<bool> write) {
+        CheckBox option = colors.HighContrast ? new CheckBox() : new SettingsCheckBox(colors);
+        option.Text = label;
+        option.AutoSize = true;
+        option.Dock = DockStyle.Fill;
+        option.Margin = colors.HighContrast ? Padding.Empty : new Padding(0, 0, 0, 3);
+        option.Padding = new Padding(9, 8, 9, 8);
+        try { option.Checked = read(); }
+        catch (Exception error) {
+            option.Enabled = false;
+            ShowError(error, "Some settings could not be loaded.");
+        }
+        option.Click += delegate {
+            try {
+                write(option.Checked);
+                status.Visible = false;
+            } catch (Exception error) {
+                option.Checked = !option.Checked;
+                ShowError(error, "Could not save this setting.");
+            }
+        };
+        rows.Controls.Add(option);
+        return option;
+    }
+
+    void ShowError(Exception error, string message) {
+        Program.Log(error.ToString(), "watcher-error.txt");
+        status.Text = message;
+        status.Visible = true;
+    }
+
+    protected override void OnLoad(EventArgs e) {
+        base.OnLoad(e);
+        if (!colors.HighContrast) {
+            SetWindowAttribute(20, colors.Dark ? 1 : 0); // DWMWA_USE_IMMERSIVE_DARK_MODE
+            SetWindowAttribute(34, ColorTranslator.ToWin32(colors.Border));
+            SetWindowAttribute(35, ColorTranslator.ToWin32(colors.Background));
+            SetWindowAttribute(36, ColorTranslator.ToWin32(colors.Text));
+        }
+        Point cursor = Cursor.Position;
+        Rectangle area = Screen.FromPoint(cursor).WorkingArea;
+        Location = new Point(Math.Max(area.Left, Math.Min(cursor.X - Width, area.Right - Width)),
+            Math.Max(area.Top, Math.Min(cursor.Y - Height, area.Bottom - Height)));
+    }
+
+    void SetWindowAttribute(int attribute, int value) {
+        DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
+    }
+
+    protected override bool ProcessDialogKey(Keys keyData) {
+        if (keyData != Keys.Escape) return base.ProcessDialogKey(keyData);
+        Close();
+        return true;
+    }
+}
+
+internal sealed class SettingsCheckBox : CheckBox {
+    readonly SettingsChoiceAppearance appearance;
+
+    internal SettingsCheckBox(TrayColors colors) {
+        appearance = new SettingsChoiceAppearance(this, colors, radio: false);
+    }
+
+    public override Size GetPreferredSize(Size proposedSize) { return appearance.GetPreferredSize(); }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        appearance.Paint(e.Graphics, Checked, ShowKeyboardCues, Focused && ShowFocusCues);
+    }
+}
+
+internal sealed class SettingsRadioButton : RadioButton {
+    readonly SettingsChoiceAppearance appearance;
+
+    internal SettingsRadioButton(TrayColors colors) {
+        appearance = new SettingsChoiceAppearance(this, colors, radio: true);
+        Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        Margin = new Padding(0, 0, 0, 2);
+        Padding = new Padding(5, 4, 8, 4);
+    }
+
+    public override Size GetPreferredSize(Size proposedSize) { return appearance.GetPreferredSize(); }
+
+    protected override void OnPaint(PaintEventArgs e) {
+        appearance.Paint(e.Graphics, Checked, ShowKeyboardCues, Focused && ShowFocusCues);
+    }
+}
+
+internal sealed class SettingsChoiceAppearance {
+    const int LabelGap = 11;
+    const TextFormatFlags LabelFlags = TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+        TextFormatFlags.NoPadding | TextFormatFlags.PreserveGraphicsClipping;
+
+    readonly ButtonBase button;
+    readonly TrayColors colors;
+    readonly bool radio;
+    bool hovered;
+
+    internal SettingsChoiceAppearance(ButtonBase button, TrayColors colors, bool radio) {
+        this.button = button;
+        this.colors = colors;
+        this.radio = radio;
+        button.MouseEnter += delegate { hovered = true; button.Invalidate(); };
+        button.MouseLeave += delegate { hovered = false; button.Invalidate(); };
+    }
+
+    int ScalePixel(int value) { return (int)Math.Round(value * button.DeviceDpi / 96.0); }
+    int GlyphSize { get { return ScalePixel(radio ? 14 : 18); } }
+
+    internal Size GetPreferredSize() {
+        Size label = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, LabelFlags);
+        return new Size(button.Padding.Horizontal + GlyphSize + ScalePixel(LabelGap) + label.Width,
+            button.Padding.Vertical + Math.Max(GlyphSize, label.Height));
+    }
+
+    internal void Paint(Graphics graphics, bool isChecked, bool showMnemonic, bool drawFocus) {
+        Color background = button.Enabled && hovered ? colors.Hover : button.BackColor;
+        using (var brush = new SolidBrush(background)) graphics.FillRectangle(brush, button.ClientRectangle);
+
+        int size = GlyphSize;
+        float x = button.Padding.Left + 0.5f, y = (button.Height - size) / 2 + 0.5f;
+        float edge = size - 1, cut = ScalePixel(4);
+        PointF[] outline = radio ? new[] {
+            new PointF(x + cut, y), new PointF(x + edge - cut, y), new PointF(x + edge, y + cut),
+            new PointF(x + edge, y + edge - cut), new PointF(x + edge - cut, y + edge),
+            new PointF(x + cut, y + edge), new PointF(x, y + edge - cut), new PointF(x, y + cut)
+        } : new[] {
+            new PointF(x, y), new PointF(x + edge - cut, y), new PointF(x + edge, y + cut),
+            new PointF(x + edge, y + edge), new PointF(x + cut, y + edge), new PointF(x, y + edge - cut)
+        };
+        SmoothingMode smoothing = graphics.SmoothingMode;
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        Color fillColor = button.Enabled ? colors.ControlFill : colors.ControlOutline;
+        Color outlineColor = isChecked && !hovered ? fillColor : colors.ControlOutline;
+        if (isChecked && radio) {
+            float diameter = ScalePixel(6);
+            using (var brush = new SolidBrush(outlineColor))
+                graphics.FillEllipse(brush, x + (edge - diameter) / 2, y + (edge - diameter) / 2, diameter, diameter);
+        } else if (isChecked) {
+            using (var brush = new SolidBrush(fillColor)) graphics.FillPolygon(brush, outline);
+            using (var pen = new Pen(button.Enabled ? colors.ControlText : background, ScalePixel(2))) {
+                pen.StartCap = pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                graphics.DrawLines(pen, new[] { new PointF(x + edge * 0.25f, y + edge * 0.51f),
+                    new PointF(x + edge * 0.43f, y + edge * 0.68f), new PointF(x + edge * 0.75f, y + edge * 0.33f) });
+            }
+        }
+        using (var pen = new Pen(outlineColor, ScalePixel(1))) graphics.DrawPolygon(pen, outline);
+        graphics.SmoothingMode = smoothing;
+
+        int left = button.Padding.Left + size + ScalePixel(LabelGap);
+        var label = Rectangle.FromLTRB(left, 0, button.Width - button.Padding.Right, button.Height);
+        TextRenderer.DrawText(graphics, button.Text, button.Font, label,
+            button.Enabled ? button.ForeColor : colors.ControlOutline,
+            showMnemonic ? LabelFlags : LabelFlags | TextFormatFlags.HidePrefix);
+        if (drawFocus) {
+            int inset = ScalePixel(2);
+            ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(button.ClientRectangle, -inset, -inset), colors.Text, background);
+        }
     }
 }
 
@@ -504,7 +1355,7 @@ internal static class ArmouryService {
                 var watch = Stopwatch.StartNew();
                 bool sawPopup = false;
                 while (watch.ElapsedMilliseconds < 15000) {
-                    sawPopup |= NativeAsusOsd.Visible();
+                    if (!sawPopup) sawPopup = NativeAsusOsd.Visible();
                     if (CurrentMode() == mode) return sawPopup;
                     System.Threading.Thread.Sleep(10);
                 }

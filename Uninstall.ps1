@@ -16,6 +16,7 @@ try {
     $localPrograms = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
     $launcherFolder = Join-Path $localPrograms 'Armoury Crate Mode Switcher'
     $launcher = Join-Path $launcherFolder 'AsusMode.exe'
+    $desktop = [Environment]::GetFolderPath('Desktop')
     $startFolder = Join-Path ([Environment]::GetFolderPath('Programs')) 'ASUS Mode Shortcuts'
     foreach ($path in @($support, $helper, $icons, $localPrograms, $launcherFolder, $launcher, $startFolder)) {
         $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
@@ -58,6 +59,17 @@ try {
     }
 
     $shell = New-Object -ComObject WScript.Shell
+    foreach ($folder in @($desktop, $startFolder)) {
+        $folderItem = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
+        if (-not $folderItem -or ($folderItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        $appLink = Get-Item -LiteralPath (Join-Path $folder 'Armoury Crate Mode Switcher.lnk') -Force -ErrorAction SilentlyContinue
+        if ($appLink -and -not ($appLink.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
+            $shortcut = $shell.CreateShortcut($appLink.FullName)
+            if ($shortcut.TargetPath -eq $launcher -and $shortcut.Arguments -eq '--start') {
+                Remove-Item -LiteralPath $appLink.FullName
+            }
+        }
+    }
     foreach ($mode in $modes) {
         $linkFile = Get-Item -LiteralPath (Join-Path $startFolder "ASUS $mode Mode.lnk") -Force -ErrorAction SilentlyContinue
         if ($linkFile -and -not ($linkFile.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
@@ -66,8 +78,10 @@ try {
                 Remove-Item -LiteralPath $linkFile.FullName
             }
         }
-        $icon = Join-Path $icons "$mode-menu-asus6.ico"
-        if (Test-Path -LiteralPath $icon -PathType Leaf) { Remove-Item -LiteralPath $icon }
+        foreach ($iconName in "$mode-menu-asus6.ico", "$mode-tray-asus6.ico", "$mode-light-asus6.ico", "$mode-dark-asus6.ico") {
+            $icon = Join-Path $icons $iconName
+            if (Test-Path -LiteralPath $icon -PathType Leaf) { Remove-Item -LiteralPath $icon }
+        }
     }
     if ((Test-Path -LiteralPath $launcher -PathType Leaf) -and
         (Test-Path -LiteralPath $helper -PathType Leaf) -and

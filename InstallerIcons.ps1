@@ -1,5 +1,26 @@
+function Get-AsusModeArtworkPath {
+    Join-Path $env:ProgramData 'ASUS\ASUS System Control Interface\AsusOptimization\ASUS Keyboard Hotkeys\ATKOSD2Help.dll'
+}
+
+function Test-AsusModeArtworkAvailable {
+    (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\ArmouryCrateService') -and
+        (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'ASUS\Armoury Crate Service\ArmouryCrate.UserSessionHelper.exe') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Get-AsusModeArtworkPath) -PathType Leaf)
+}
+
+function Install-AsusModeIcons {
+    param([string]$Destination, [switch]$UseArmouryCrateIcons)
+
+    foreach ($mode in @('Silent', 'Performance', 'Turbo')) {
+        $source = Join-Path $PSScriptRoot "icons\Fallback\$mode.ico"
+        $icon = Join-Path $Destination "$mode-menu-asus6.ico"
+        Copy-Item -LiteralPath $source -Destination $icon -Force
+    }
+    Install-AsusModeArtwork -Destination $Destination -Enabled:($UseArmouryCrateIcons -and (Test-AsusModeArtworkAvailable))
+}
+
 function New-AsusModeIcon {
-    param([byte[]]$Png)
+    param([byte[]]$Png, [byte]$Ink)
 
     $asusSourceStream = [IO.MemoryStream]::new($Png, $false)
     $asusOutput = [IO.MemoryStream]::new()
@@ -14,11 +35,10 @@ function New-AsusModeIcon {
             $asusImages = [Collections.Generic.List[byte[]]]::new()
             $asusAttributes = [Drawing.Imaging.ImageAttributes]::new()
             try {
-                # Preserve the neutral menu color of the previously installed ASUS artwork.
+                # Use the ASUS shape as an alpha mask for a single foreground color.
                 $asusMatrix = [Drawing.Imaging.ColorMatrix]::new()
-                $asusMatrix.Matrix00 = 176.0 / 255.0
-                $asusMatrix.Matrix11 = 186.0 / 255.0
-                $asusMatrix.Matrix22 = 195.0 / 255.0
+                $asusMatrix.Matrix00 = $asusMatrix.Matrix11 = $asusMatrix.Matrix22 = 0
+                $asusMatrix.Matrix40 = $asusMatrix.Matrix41 = $asusMatrix.Matrix42 = $Ink / 255.0
                 $asusAttributes.SetColorMatrix($asusMatrix)
                 foreach ($asusSize in $asusSizes) {
                     $asusBitmap = [Drawing.Bitmap]::new($asusSize,$asusSize,[Drawing.Imaging.PixelFormat]::Format32bppArgb)
@@ -57,13 +77,13 @@ function New-AsusModeIcon {
     }
 }
 
-function Install-AsusModeIcons {
-    param([string]$Destination)
+function Install-AsusModeArtwork {
+    param([string]$Destination, [bool]$Enabled)
 
-    $asusDll = Join-Path $env:ProgramData 'ASUS\ASUS System Control Interface\AsusOptimization\ASUS Keyboard Hotkeys\ATKOSD2Help.dll'
+    $asusDll = Get-AsusModeArtworkPath
     $asusCanExtract = $false
     try {
-        if (Test-Path -LiteralPath $asusDll -PathType Leaf) {
+        if ($Enabled) {
             $asusSignature = Get-AuthenticodeSignature -LiteralPath $asusDll
             if ($asusSignature.Status -eq 'Valid' -and $asusSignature.SignerCertificate.GetNameInfo('SimpleName', $false) -eq 'ASUSTeK COMPUTER INC.') {
                 Add-Type -AssemblyName System.Drawing
@@ -117,22 +137,30 @@ public static class AsusModeIconResource {
     }
 
     $asusResources = [ordered]@{ Silent = 'SILENT'; Performance = 'DEFAULT'; Turbo = 'TURBO' }
+    $asusInk = @{ light = 23; dark = 245 }
     foreach ($asusMode in $asusResources.Keys) {
-        [byte[]]$asusIcon = $null
+        $asusIcons = @{}
         if ($asusCanExtract) {
             try {
                 $asusPng = [AsusModeIconResource]::Read($asusDll, "THROTTLEGEAR_$($asusResources[$asusMode])6")
-                if ($asusPng) { $asusIcon = New-AsusModeIcon -Png $asusPng }
+                if ($asusPng) {
+                    foreach ($asusTheme in $asusInk.Keys) {
+                        $asusIcons[$asusTheme] = New-AsusModeIcon -Png $asusPng -Ink $asusInk[$asusTheme]
+                    }
+                }
             } catch {
+                $asusIcons.Clear()
                 Write-Verbose ('ASUS icon unavailable for ' + $asusMode + ': ' + $_.Exception.Message)
             }
         }
-        # Retain the established paths used by already-pinned shortcuts.
-        $asusIconPath = Join-Path $Destination ($asusMode + '-menu-asus6.ico')
-        if ($null -ne $asusIcon) {
-            [IO.File]::WriteAllBytes($asusIconPath, $asusIcon)
-        } else {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('icons\Fallback\' + $asusMode + '.ico')) -Destination $asusIconPath -Force
+        foreach ($asusTheme in $asusInk.Keys) {
+            $asusIconPath = Join-Path $Destination "$asusMode-$asusTheme-asus6.ico"
+            if ($asusIcons.ContainsKey($asusTheme)) {
+                [IO.File]::WriteAllBytes($asusIconPath, $asusIcons[$asusTheme])
+            } else {
+                [IO.File]::Delete($asusIconPath)
+            }
         }
+        [IO.File]::Delete((Join-Path $Destination "$asusMode-tray-asus6.ico"))
     }
 }

@@ -3,18 +3,20 @@
 #endif
 #define AppName "Armoury Crate Mode Switcher"
 #define AppFolder "{commonpf}\Armoury Crate Mode Switcher"
+#define AppURL "https://github.com/notuxius/armoury-crate-mode-switcher"
 
 [Setup]
 AppId={{0C9C3FF1-2E47-4D40-A351-B25B9CD7487B}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=notuxius
-AppPublisherURL=https://github.com/notuxius/armoury-crate-mode-switcher
-AppSupportURL=https://github.com/notuxius/armoury-crate-mode-switcher/issues
+AppPublisherURL={#AppURL}
+AppSupportURL={#AppURL}/issues
 DefaultDirName={#AppFolder}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableStartupPrompt=yes
+DisableWelcomePage=no
 UsePreviousAppDir=no
 UninstallDisplayIcon={commonappdata}\ASUS Mode Shortcuts\AsusMode.exe
 PrivilegesRequired=admin
@@ -24,8 +26,14 @@ SetupMutex=Global\ArmouryCrateModeSwitcherSetup
 CloseApplications=no
 ChangesAssociations=yes
 AllowCancelDuringInstall=no
-WizardStyle=modern
+WizardStyle=modern dynamic
 SetupIconFile=icons\App.ico
+WizardSmallImageFile=icons\Wizard\Header.png
+WizardSmallImageFileDynamicDark=icons\Wizard\Header.png
+WizardImageFile=icons\Wizard\Sidebar.png
+WizardImageFileDynamicDark=icons\Wizard\Sidebar.png
+WizardImageBackColor=white
+WizardImageBackColorDynamicDark=#2b2b2b
 VersionInfoVersion={#AppVersion}
 VersionInfoProductVersion={#AppVersion}
 VersionInfoDescription=Armoury Crate Mode Switcher Setup
@@ -35,7 +43,9 @@ OutputDir=dist
 OutputBaseFilename=Armoury-Crate-Mode-Switcher-v{#AppVersion}-Setup
 
 [Messages]
-FinishedLabelNoIcons=Silent, Performance, and Turbo are ready. Use Ctrl+Alt+S, Ctrl+Alt+P, or Ctrl+Alt+T.%n%nIf you use Nilesoft Shell, hold Ctrl while right-clicking the desktop once to reload its menu.
+SetupWindowTitle=Setup - %1 v{#AppVersion}
+WelcomeLabel2=Unofficial utility for ASUS Armoury Crate.%n%nIndependently maintained, with no affiliation, sponsorship, or endorsement from ASUS.
+FinishedLabelNoIcons=When the mode switcher is running, left-click its tray icon to switch modes or right-click it to open Settings.%n%nIf you use Nilesoft Shell, hold Ctrl while right-clicking the desktop once to reload its menu.
 
 [Files]
 Source: "Setup.ps1"; DestDir: "{tmp}"; Flags: dontcopy
@@ -52,16 +62,45 @@ Source: "Uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "InstallerRadio.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
+[Run]
+Filename: "{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe"; Parameters: "--start"; Flags: postinstall runascurrentuser skipifsilent; Check: ShouldStartAppAfterSetup
+
 [Code]
 const
   MenuKey = 'Software\Classes\Directory\Background\shell\ArmouryCrateModes';
   LegacyMenuKey = 'Software\Classes\DesktopBackground\Shell\ASUSModes';
   GameLibraryKey = 'Software\Classes\Directory\Background\shell\GameLibrary';
+  PreferencesKey = 'Software\ASUSModeShortcuts';
+  StartupOption = 0;
+  StartAppOption = 1;
+  DesktopShortcutOption = 0;
+  StartMenuShortcutsOption = 1;
+  ArmouryCrateIconsOption = 2;
+  StagePrefix = 'STAGE ';
 var
   PlacementPage: TInputOptionWizardPage;
+  OptionsPage: TInputOptionWizardPage;
+  StartupChoices: TNewCheckListBox;
+  HotkeysCheck: TNewCheckBox;
+  DesktopMenuCheck: TNewCheckBox;
+  PreflightPage: TOutputMarqueeProgressWizardPage;
+  WizardWaitTimer: UINT_PTR;
+  WizardWasMinimized: Boolean;
+  CheckingRequirements: Boolean;
   RequestedPosition: String;
   PayloadExtracted: Boolean;
   SetupError: String;
+
+function SetTimer(Window: HWND; TimerId: UINT_PTR; Interval: UINT; Callback: UINT_PTR): UINT_PTR;
+  external 'SetTimer@user32.dll stdcall';
+function KillTimer(Window: HWND; TimerId: UINT_PTR): BOOL;
+  external 'KillTimer@user32.dll stdcall';
+function EnableWindow(Window: HWND; Enabled: BOOL): BOOL;
+  external 'EnableWindow@user32.dll stdcall';
+function IsIconic(Window: HWND): BOOL;
+  external 'IsIconic@user32.dll stdcall';
+function ShowWindow(Window: HWND; Command: Integer): BOOL;
+  external 'ShowWindow@user32.dll stdcall';
 
 function TryReadPlacement(Root: Integer; Key: String; var Value: String): Boolean;
 begin
@@ -80,27 +119,148 @@ begin
   if TryReadPlacement(HKLM64, MenuKey, Value) then Result := Value;
 end;
 
+procedure UpdatePlacementOptions(Sender: TObject);
+begin
+  PlacementPage.CheckListBox.Visible := DesktopMenuCheck.Checked;
+end;
+
+function ReadPreference(Name: String; DefaultEnabled: Boolean): Boolean;
+var
+  Value: Cardinal;
+begin
+  Result := DefaultEnabled;
+  if RegQueryDWordValue(HKCU, PreferencesKey, Name, Value) then
+    Result := Value <> 0;
+end;
+
+function ReadStartup: Boolean;
+var
+  Scheduler, Triggers, Trigger: Variant;
+  I: Integer;
+begin
+  Result := True;
+  try
+    Scheduler := CreateOleObject('Schedule.Service');
+    Scheduler.Connect;
+    Triggers := Scheduler.GetFolder('\').GetTask('ASUS Mode Checkmark Watcher').Definition.Triggers;
+    for I := 1 to Triggers.Count do begin
+      Trigger := Triggers.Item(I);
+      if IDispatchInvoke(Trigger, False, 'Type', []) = 9 then begin
+        Result := Trigger.Enabled;
+        Exit;
+      end;
+    end;
+  except
+    { A new installation has no watcher task. }
+  end;
+end;
+
+function HasArmouryCrateIcons: Boolean;
+begin
+  Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\ArmouryCrateService') and
+    FileExists(ExpandConstant('{commonpf64}\ASUS\Armoury Crate Service\ArmouryCrate.UserSessionHelper.exe')) and
+    FileExists(ExpandConstant('{commonappdata}\ASUS\ASUS System Control Interface\AsusOptimization\ASUS Keyboard Hotkeys\ATKOSD2Help.dll'));
+end;
+
+procedure OpenGitHub(Sender: TObject; const Link: String; LinkType: TSysLinkType);
+var
+  ErrorCode: Integer;
+begin
+  if not ShellExecAsOriginalUser('open', Link, '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode) then
+    MsgBox('Could not open GitHub. ' + SysErrorMessage(ErrorCode), mbError, MB_OK);
+end;
+
 procedure InitializeWizard;
 var
   Value: String;
+  HeaderInset: Integer;
+  WelcomeText: TNewLinkLabel;
 begin
+  HeaderInset := ScaleX(12);
+  WizardForm.WizardSmallBitmapImage.Left := WizardForm.WizardSmallBitmapImage.Left - HeaderInset;
+  WizardForm.PageNameLabel.Width := WizardForm.PageNameLabel.Width - HeaderInset;
+  WizardForm.PageDescriptionLabel.Width := WizardForm.PageDescriptionLabel.Width - HeaderInset;
+
+  WelcomeText := TNewLinkLabel.Create(WizardForm);
+  WelcomeText.Parent := WizardForm.WelcomeLabel2.Parent;
+  WelcomeText.AutoSize := False;
+  WelcomeText.Left := WizardForm.WelcomeLabel2.Left;
+  WelcomeText.Top := WizardForm.WelcomeLabel2.Top;
+  WelcomeText.Width := WizardForm.WelcomeLabel2.Width;
+  WelcomeText.Anchors := WizardForm.WelcomeLabel2.Anchors;
+  WelcomeText.UseVisualStyle := HighContrastActive;
+  WelcomeText.Caption := SetupMessage(msgWelcomeLabel2) + #13#10#13#10 +
+    '<a href="{#AppURL}">GitHub</a>' + #13#10#13#10 + SetupMessage(msgClickNext);
+  WelcomeText.OnLinkClick := @OpenGitHub;
+  WelcomeText.AdjustHeight;
+  WizardForm.WelcomeLabel2.Visible := False;
+
   RequestedPosition := ExpandConstant('{param:MenuPosition|}');
   Value := RequestedPosition;
   if Value = '' then Value := ReadPlacement;
-  PlacementPage := CreateInputOptionPage(wpWelcome, 'Desktop menu placement',
-    'Choose where Armoury Crate Modes appears.',
-    'This setting applies to the desktop right-click menu.', True, False);
+  PlacementPage := CreateInputOptionPage(wpWelcome, 'Hotkeys and desktop right-click menu',
+    'Choose whether to enable hotkeys and add the Armoury Crate Modes submenu.', '', True, False);
+  HotkeysCheck := TNewCheckBox.Create(PlacementPage);
+  HotkeysCheck.Parent := PlacementPage.Surface;
+  HotkeysCheck.Caption := 'Enable &hotkeys (Ctrl+Alt+S/P/T)';
+  HotkeysCheck.Width := PlacementPage.SurfaceWidth;
+  HotkeysCheck.Height := ScaleY(20);
+  HotkeysCheck.TabOrder := 0;
+  HotkeysCheck.Checked := ReadPreference('HotkeysEnabled', True);
+  DesktopMenuCheck := TNewCheckBox.Create(PlacementPage);
+  DesktopMenuCheck.Parent := PlacementPage.Surface;
+  DesktopMenuCheck.Caption := 'Add mode switcher to the &desktop right-click menu';
+  DesktopMenuCheck.Top := HotkeysCheck.Height + ScaleY(6);
+  DesktopMenuCheck.Width := PlacementPage.SurfaceWidth;
+  DesktopMenuCheck.Height := ScaleY(20);
+  DesktopMenuCheck.TabOrder := 1;
+  DesktopMenuCheck.Checked := not RegValueExists(HKLM64, MenuKey, 'LegacyDisable');
+  DesktopMenuCheck.OnClick := @UpdatePlacementOptions;
+  PlacementPage.CheckListBox.Top := DesktopMenuCheck.Top + DesktopMenuCheck.Height + ScaleY(8);
+  PlacementPage.CheckListBox.Left := ScaleX(16);
+  PlacementPage.CheckListBox.Width := PlacementPage.SurfaceWidth - ScaleX(16);
+  PlacementPage.CheckListBox.Height := PlacementPage.SurfaceHeight - PlacementPage.CheckListBox.Top;
+  PlacementPage.CheckListBox.Enabled := RequestedPosition = '';
   PlacementPage.Add('&Automatic');
   PlacementPage.Add('&Top');
   PlacementPage.Add('&Bottom');
   PlacementPage.SelectedValueIndex := 0;
   if CompareText(Value, 'Top') = 0 then PlacementPage.SelectedValueIndex := 1;
   if CompareText(Value, 'Bottom') = 0 then PlacementPage.SelectedValueIndex := 2;
+  UpdatePlacementOptions(DesktopMenuCheck);
+  OptionsPage := CreateInputOptionPage(PlacementPage.ID, 'Installation options',
+    'Choose shortcuts and mode artwork.', '', False, False);
+  OptionsPage.Add('Add a &desktop shortcut');
+  OptionsPage.Add('Add Start &menu shortcuts');
+  OptionsPage.Add('Use Armoury Crate mode &icons');
+  OptionsPage.Values[DesktopShortcutOption] := False;
+  OptionsPage.Values[StartMenuShortcutsOption] := ReadPreference('StartMenuShortcutsEnabled', True);
+  OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] := HasArmouryCrateIcons;
+  OptionsPage.Values[ArmouryCrateIconsOption] := OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
+    ReadPreference('UseArmouryCrateIcons', True);
+  Log(Format('Armoury Crate icon option: available=%d, selected=%d.', [
+    Ord(OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption]), Ord(OptionsPage.Values[ArmouryCrateIconsOption])]));
+  StartupChoices := TNewCheckListBox.Create(WizardForm);
+  StartupChoices.Parent := WizardForm.ReadyMemo.Parent;
+  StartupChoices.BorderStyle := bsNone;
+  StartupChoices.ParentColor := True;
+  StartupChoices.WantTabs := True;
+  StartupChoices.Left := WizardForm.ReadyMemo.Left;
+  StartupChoices.Width := WizardForm.ReadyMemo.Width;
+  StartupChoices.MinItemHeight := ScaleY(22);
+  StartupChoices.Height := ScaleY(48);
+  StartupChoices.AddCheckBox('Start with Windows', '', 0, ReadStartup, True, False, False, nil);
+  StartupChoices.AddCheckBox('Start app after installation', '', 0, True, True, False, False, nil);
+  WizardForm.ReadyMemo.Top := WizardForm.ReadyMemo.Top + StartupChoices.Height + ScaleY(8);
+  WizardForm.ReadyMemo.Height := WizardForm.ReadyMemo.Height - StartupChoices.Height - ScaleY(8);
+  if not WizardSilent then
+    PreflightPage := CreateOutputMarqueeProgressPage('Checking installation requirements',
+      'Setup will check this computer before installing the mode switcher.');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = PlacementPage.ID) and (RequestedPosition <> '');
+  Result := (PageID = PlacementPage.ID) and (RequestedPosition <> '') and WizardSilent;
 end;
 
 function SelectedPlacement: String;
@@ -113,17 +273,78 @@ begin
   end;
 end;
 
+function OptionArgument(Name: String; Enabled: Boolean): String;
+begin
+  Result := ' -' + Name + ' ';
+  if Enabled then Result := Result + 'Enabled'
+  else Result := Result + 'Disabled';
+end;
+
+function InstallerArguments: String;
+begin
+  Result := ' -MenuPosition ' + SelectedPlacement +
+    OptionArgument('DesktopMenu', DesktopMenuCheck.Checked) +
+    OptionArgument('Hotkeys', HotkeysCheck.Checked) +
+    OptionArgument('StartWithWindows', StartupChoices.Checked[StartupOption]) +
+    OptionArgument('StartApp', WizardSilent) +
+    OptionArgument('DesktopShortcut', OptionsPage.Values[DesktopShortcutOption]) +
+    OptionArgument('StartMenuShortcuts', OptionsPage.Values[StartMenuShortcutsOption]) +
+    OptionArgument('ArmouryCrateIcons', OptionsPage.Values[ArmouryCrateIconsOption]);
+end;
+
+procedure ShowSetupStage(const Stage: String);
+begin
+  Log(StagePrefix + Stage);
+  if CheckingRequirements then begin
+    if PreflightPage <> nil then PreflightPage.SetText(Stage, '');
+  end else
+    WizardForm.StatusLabel.Caption := Stage;
+end;
+
+procedure LogSetupOutput(const Line: String; const Error, FirstLine: Boolean);
+begin
+  if not Error and (Copy(Line, 1, Length(StagePrefix)) = StagePrefix) then
+    ShowSetupStage(Copy(Line, Length(StagePrefix) + 1, Length(Line)))
+  else
+    Log(Line);
+end;
+
+procedure EnableWizardDuringWait(Window: HWND; Message: UINT; TimerId: UINT_PTR; Time: DWORD);
+begin
+  if TimerId <> WizardWaitTimer then Exit;
+  KillTimer(0, TimerId);
+  WizardWaitTimer := 0;
+  { ExecAndLogOutput disables the window before pumping messages. The progress pages already lock navigation. }
+  EnableWindow(WizardForm.Handle, True);
+end;
+
 function RunPowerShell(Script, Arguments, ErrorFile: String): String;
 var
   ExitCode: Integer;
+  PowerShell, Parameters: String;
+  Started: Boolean;
   ErrorLines: TArrayOfString;
 begin
   Result := '';
   DeleteFile(ErrorFile);
-  if not Exec(
-    ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments,
-    ExtractFileDir(Script), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+  PowerShell := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe');
+  Parameters := '-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "' + Script + '" ' + Arguments;
+  if IsUninstaller then
+    Started := Exec(PowerShell, Parameters, ExtractFileDir(Script), SW_HIDE, ewWaitUntilTerminated, ExitCode)
+  else begin
+    try
+      if WizardForm.Visible then
+        WizardWaitTimer := SetTimer(0, 0, 10, CreateCallback(@EnableWizardDuringWait));
+      Started := ExecAndLogOutput(PowerShell, Parameters, ExtractFileDir(Script), SW_HIDE,
+        ewWaitUntilTerminated, ExitCode, @LogSetupOutput);
+    finally
+      if WizardWaitTimer <> 0 then begin
+        KillTimer(0, WizardWaitTimer);
+        WizardWaitTimer := 0;
+      end;
+    end;
+  end;
+  if not Started then
     Result := 'Could not start Windows PowerShell. ' + SysErrorMessage(ExitCode)
   else if ExitCode <> 0 then begin
     Result := 'The setup script exited with code ' + IntToStr(ExitCode) + '.';
@@ -144,30 +365,67 @@ begin
     Result := 'MenuPosition must be Auto, Top, or Bottom.';
     Exit;
   end;
-  if not PayloadExtracted then begin
-    ExtractTemporaryFiles('{tmp}\*');
-    PayloadExtracted := True;
+  CheckingRequirements := True;
+  try
+    if PreflightPage <> nil then begin
+      PreflightPage.SetText('Preparing installer files...', '');
+      PreflightPage.Show;
+      PreflightPage.ProgressBar.Style := npbstMarquee;
+    end;
+    if not PayloadExtracted then begin
+      ShowSetupStage('Preparing installer files...');
+      ExtractTemporaryFiles('{tmp}\*');
+      PayloadExtracted := True;
+    end;
+    ShowSetupStage('Starting the compatibility checks...');
+    Result := RunPowerShell(ExpandConstant('{tmp}\Setup.ps1'),
+      '-CheckOnly -Packaged' + InstallerArguments, ExpandConstant('{tmp}\setup-error.txt'));
+  finally
+    CheckingRequirements := False;
+    if PreflightPage <> nil then PreflightPage.Hide;
   end;
-  Result := RunPowerShell(ExpandConstant('{tmp}\Setup.ps1'),
-    '-CheckOnly -Packaged -MenuPosition ' + SelectedPlacement, ExpandConstant('{tmp}\setup-error.txt'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  { Inno Setup restores the wizard after preflight and again before Finish. }
+  if (CurStep = ssInstall) and WizardWasMinimized then
+    ShowWindow(WizardForm.Handle, SW_SHOWMINNOACTIVE);
   if CurStep = ssPostInstall then begin
-    WizardForm.StatusLabel.Caption := 'Registering hotkeys and the desktop menu...';
-    SetupError := RunPowerShell(ExpandConstant('{tmp}\Setup.ps1'),
-      '-Packaged -MenuPosition ' + SelectedPlacement, ExpandConstant('{tmp}\setup-error.txt'));
+    ShowSetupStage('Starting the mode switcher setup...');
+    WizardForm.FilenameLabel.Caption := '';
+    WizardForm.ProgressGauge.Style := npbstMarquee;
+    try
+      SetupError := RunPowerShell(ExpandConstant('{tmp}\Setup.ps1'),
+        '-Packaged' + InstallerArguments, ExpandConstant('{tmp}\setup-error.txt'));
+    finally
+      WizardForm.ProgressGauge.Style := npbstNormal;
+      WizardWasMinimized := IsIconic(WizardForm.Handle);
+    end;
   end;
 end;
 
 procedure CurPageChanged(PageID: Integer);
 begin
-  if (PageID = wpFinished) and (SetupError <> '') then begin
-    WizardForm.FinishedHeadingLabel.Caption := 'Setup could not finish';
-    WizardForm.FinishedLabel.Caption := SetupError + #13#10#13#10 +
-      'See setup-result.txt in %LOCALAPPDATA%\ASUS Mode Shortcuts. You can run Setup again or remove the app from Installed apps.';
+  if PageID = wpInstalling then
+    WizardWasMinimized := IsIconic(WizardForm.Handle);
+  if PageID = wpReady then
+    StartupChoices.Top := WizardForm.ReadyMemo.Top - StartupChoices.Height - ScaleY(8);
+  if PageID = wpFinished then begin
+    if WizardWasMinimized then ShowWindow(WizardForm.Handle, SW_SHOWMINNOACTIVE);
+    { The choice on Ready to Install controls the launch on Finish. }
+    WizardForm.RunList.Visible := False;
+    if SetupError <> '' then begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Setup could not finish';
+      WizardForm.FinishedLabel.Caption := SetupError + #13#10#13#10 +
+        'See setup-result.txt in %LOCALAPPDATA%\ASUS Mode Shortcuts. You can run Setup again or remove the app from Installed apps.';
+    end;
   end;
+end;
+
+function ShouldStartAppAfterSetup: Boolean;
+begin
+  Result := (SetupError = '') and StartupChoices.Checked[StartAppOption];
 end;
 
 function GetCustomSetupExitCode: Integer;
