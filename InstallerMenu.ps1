@@ -145,7 +145,7 @@ public class AsusModeSetupDialog : Form {
         $iconNotice = New-Object Windows.Forms.Label
         $iconNotice.Text = "Setup copies and recolors icons locally from the installed ASUS software for the tray and desktop menu. These icons are outside the project's MIT license."
         if ($ArmouryCrateIconsAvailable -and $ArmouryCrateIconsNeedConfirmation) {
-            $iconNotice.Text += "`r`n`r`nEarlier versions could enable these icons by default. Check this box if you want to use them."
+            $iconNotice.Text += "`r`n`r`nSelect this checkbox to use ASUS icons after upgrading."
         }
         $iconNotice.Location = [Drawing.Point]::new(40, $optionTop)
         $iconNotice.Size = [Drawing.Size]::new(430, 90)

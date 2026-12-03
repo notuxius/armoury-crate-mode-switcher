@@ -251,7 +251,7 @@ begin
     ReadPreference('UseArmouryCrateIcons', FileExists(ExpandConstant('{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe'))) and
     not RegValueExists(HKCU, PreferencesKey, 'ArmouryCrateIconsOptIn') then
     IconNotice.Caption := IconNotice.Caption + #13#10#13#10 +
-      'Earlier versions could enable these icons by default. Check this box if you want to use them.';
+      'Select this checkbox to use ASUS icons after upgrading.';
   WizardForm.AdjustLabelHeight(IconNotice);
   Log(Format('Armoury Crate icon option: available=%d, selected=%d.', [
     Ord(OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption]), Ord(OptionsPage.Values[ArmouryCrateIconsOption])]));

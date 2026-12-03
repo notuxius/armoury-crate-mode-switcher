@@ -59,7 +59,7 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 
 ## Build
 
-Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.0` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.1` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
 
 ## Selection and troubleshooting
 
@@ -82,7 +82,7 @@ The helper executable, setup dialog, and **Armoury Crate Modes** submenu use the
 
 Setup uses the project's original mode icons by default. Select **Use Armoury Crate mode icons** under **Installation options** to copy and recolor the Silent, Performance, and Turbo icons locally from the installed, ASUS-signed keyboard hotkey component. The ASUS icons follow the light or dark theme of the desktop submenu, tray icon, and tray mode picker. The option works with the desktop submenu disabled. Start shortcuts use the project's original icons.
 
-Earlier versions could enable ASUS icons by default. When upgrading from those versions, select the checkbox to keep using ASUS icons. Setup remembers your choice once you make it in the new installer. Silent setup uses ASUS icons only if you previously opted in. If the source is missing, setup disables the checkbox and uses the original icons. Clearing the checkbox and completing setup removes the locally extracted copies.
+Setup remembers your icon choice and may ask you to confirm it during an upgrade. Silent setup uses ASUS icons only if you previously opted in. If the source is missing, setup disables the checkbox and uses the original icons. Clearing the checkbox and completing setup removes the locally extracted copies.
 
 Armoury Crate can show a popup when its service processes a shortcut or tray request. Armoury Crate 6.7.6 also has a **HyperFan OSD** toggle in the **⋯** menu under **Assistant → Scenario Profiles**. That ASUS setting applies to changes made by scenario profiles.
 

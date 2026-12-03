@@ -107,10 +107,9 @@ keyboard hotkey component for the desktop submenu, tray, and tray mode picker.
 The option works with the desktop submenu off. Start shortcuts use original
 project icons. Setup disables the option if the ASUS source is missing.
 
-Earlier versions could enable ASUS icons by default. When upgrading from
-those versions, check the box to keep using ASUS icons. Setup remembers your choice once you make it in the new installer.
-Unattended setup uses ASUS icons only after an earlier opt-in. Clear the box
-and finish setup to remove the extracted copies.
+Setup remembers your icon choice and may ask you to confirm it during an
+upgrade. Unattended setup uses ASUS icons only after an earlier opt-in.
+Clear the box and finish setup to remove the extracted copies.
 
 The original code, documentation, and icons are covered by the MIT License in
 LICENSE. The extracted mode icons and native popup artwork come from installed
