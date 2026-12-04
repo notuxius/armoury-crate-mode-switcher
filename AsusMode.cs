@@ -572,6 +572,7 @@ internal sealed class ModeWatcher : ApplicationContext {
 }
 
 internal sealed class ModeTray : IDisposable {
+    const float TrayArtworkScale = 9f / 8f;
     const uint ImageIcon = 1;
     const uint LoadFromFile = 0x0010;
     const int LowLevelMouseHook = 14;
@@ -645,7 +646,8 @@ internal sealed class ModeTray : IDisposable {
                     using (Icon icon = themedIcon ?? LoadModeIcon(Path.Combine(iconFolder, mode + "-menu-asus6.ico"), iconSize)) {
                         if (icon == null) continue;
                         menuImages[i, theme] = icon.ToBitmap();
-                        modeIcons[i, theme] = (themedIcon == null ? null : CreateTrayIcon(path, iconSize)) ?? (Icon)icon.Clone();
+                        modeIcons[i, theme] = (themedIcon == null ? CreateOriginalTrayIcon(icon) : CreateTrayIcon(path, iconSize))
+                            ?? (Icon)icon.Clone();
                     }
                 }
                 modeMenu.Items.Add(mode, null, delegate { requestMode(index); });
@@ -660,6 +662,7 @@ internal sealed class ModeTray : IDisposable {
             DrawActionImage(exitImage, settings: false);
             // Show Settings once the tray popup has released its menu focus.
             actionMenu.Items.Add("Settings", settingsImage, delegate { actionMenu.BeginInvoke((Action)OpenSettings); });
+            actionMenu.Items.Add(new ToolStripSeparator());
             actionMenu.Items.Add("Exit", exitImage, delegate { exit(); });
             modeMenu.Closed += OnMenuClosed;
             actionMenu.Closed += OnMenuClosed;
@@ -670,6 +673,22 @@ internal sealed class ModeTray : IDisposable {
     static Icon LoadModeIcon(string path, Size size) {
         // The installed ICOs contain small PNG frames. Let Windows decode them.
         return CopyAndDestroyIcon(LoadImage(IntPtr.Zero, path, ImageIcon, size.Width, size.Height, LoadFromFile));
+    }
+
+    static Icon CreateOriginalTrayIcon(Icon icon) {
+        using (Bitmap source = icon.ToBitmap())
+        using (var frame = new Bitmap(source.Width, source.Height)) {
+            using (Graphics graphics = Graphics.FromImage(frame))
+            using (var attributes = new ImageAttributes()) {
+                graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                graphics.TranslateTransform(frame.Width * (1 - TrayArtworkScale) / 2, frame.Height * (1 - TrayArtworkScale) / 2);
+                graphics.ScaleTransform(TrayArtworkScale, TrayArtworkScale);
+                graphics.DrawImage(source, new Rectangle(Point.Empty, frame.Size), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+            }
+            return CopyAndDestroyIcon(frame.GetHicon());
+        }
     }
 
     static Icon CreateTrayIcon(string path, Size size) {
@@ -685,9 +704,9 @@ internal sealed class ModeTray : IDisposable {
                 byte[,] mask = ThickenTrayArtwork(source, strokeRadius, out bounds, out ink);
                 if (ink.A == 0) return null;
 
-                // Keep a common scale for the ASUS symbols and leave one pixel clear at 16 px.
+                // Keep a common scale for the ASUS symbols and fit the enlarged artwork inside the tray frame.
                 int paddedExtent = Math.Max(referenceExtent, Math.Max(bounds.Width, bounds.Height)) + 2 * strokeRadius;
-                double pixelsPerSample = paddedExtent / (Math.Min(size.Width, size.Height) * 0.875);
+                double pixelsPerSample = paddedExtent / (Math.Min(size.Width, size.Height) * 0.875 * TrayArtworkScale);
                 double left = bounds.Left + (bounds.Width - size.Width * pixelsPerSample) / 2;
                 double top = bounds.Top + (bounds.Height - size.Height * pixelsPerSample) / 2;
                 for (int y = 0; y < size.Height; y++) {
@@ -933,7 +952,7 @@ internal sealed class TrayColors {
     internal readonly bool Dark;
     internal readonly Color Background, Border, Hover, Accent, Text;
     internal readonly Color ControlFill, ControlHover, ControlPressed, ControlText, ControlOutline;
-    internal readonly Color CheckedBoxFill, CheckedBoxOutline;
+    internal readonly Color CheckedChoiceOutline, CheckedChoiceMark;
 
     internal static RegistryKey OpenThemeKey() {
         return Registry.CurrentUser.OpenSubKey(PersonalizeKey);
@@ -956,17 +975,17 @@ internal sealed class TrayColors {
         Hover = Dark ? Color.FromArgb(64, 64, 64) : Color.FromArgb(235, 235, 235);
         Accent = Dark ? Color.FromArgb(255, 121, 145) : Color.FromArgb(184, 32, 69);
         Text = Dark ? Color.FromArgb(245, 245, 245) : Color.FromArgb(30, 30, 30);
-        ControlFill = Dark ? Color.FromArgb(117, 117, 117) : Color.FromArgb(68, 68, 68);
-        ControlHover = Dark ? Color.FromArgb(108, 108, 108) : Color.FromArgb(84, 84, 84);
-        ControlPressed = Dark ? Color.FromArgb(96, 96, 96) : Color.FromArgb(54, 54, 54);
-        ControlText = Color.White;
+        ControlFill = Dark ? Color.FromArgb(212, 212, 212) : Color.FromArgb(48, 48, 48);
+        ControlHover = Dark ? Color.FromArgb(203, 203, 203) : Color.FromArgb(64, 64, 64);
+        ControlPressed = Dark ? Color.FromArgb(191, 191, 191) : Color.FromArgb(34, 34, 34);
+        ControlText = Dark ? Color.FromArgb(32, 32, 32) : Color.White;
         ControlOutline = Dark ? Color.FromArgb(150, 150, 150) : Color.FromArgb(112, 112, 112);
-        CheckedBoxFill = Color.FromArgb(65, 65, 65);
-        CheckedBoxOutline = Dark ? Color.FromArgb(174, 174, 174) : CheckedBoxFill;
+        CheckedChoiceOutline = Dark ? Color.FromArgb(174, 174, 174) : Color.FromArgb(65, 65, 65);
+        CheckedChoiceMark = Dark ? Color.White : Color.FromArgb(68, 68, 68);
     }
 
-    internal Color RadioOutline(bool isChecked, bool highlighted) {
-        return isChecked && !highlighted ? ControlFill : ControlOutline;
+    internal Color ChoiceOutline(bool isChecked) {
+        return isChecked ? CheckedChoiceOutline : ControlOutline;
     }
 }
 
@@ -998,6 +1017,15 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
     protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
         if (colors.HighContrast) { base.OnRenderToolStripBorder(e); return; }
         using (var pen = new Pen(colors.Border)) e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
+        if (colors.HighContrast || e.Vertical) { base.OnRenderSeparator(e); return; }
+        Rectangle bounds = e.Item.ContentRectangle;
+        int inset = (int)Math.Round(12 * e.ToolStrip.DeviceDpi / 96.0);
+        int center = bounds.Top + bounds.Height / 2;
+        using (var pen = new Pen(colors.Border))
+            e.Graphics.DrawLine(pen, bounds.Left + inset, center, bounds.Right - inset - 1, center);
     }
 
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e) {
@@ -1034,9 +1062,10 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
         int left = (int)Math.Round(6 * menu.DeviceDpi / 96.0);
         if (item.RightToLeft == RightToLeft.Yes)
             left = item.Width - left - SettingsChoiceAppearance.RadioSize(menu.DeviceDpi);
-        Color ink = colors.HighContrast ? (item.Selected ? SystemColors.HighlightText : SystemColors.MenuText)
-            : colors.RadioOutline(item.Checked, item.Selected);
-        SettingsChoiceAppearance.DrawRadioButton(graphics, left, item.Height, menu.DeviceDpi, ink, item.Checked);
+        Color outline = colors.HighContrast ? (item.Selected ? SystemColors.HighlightText : SystemColors.MenuText)
+            : colors.ChoiceOutline(item.Checked);
+        Color dot = colors.HighContrast ? outline : colors.CheckedChoiceMark;
+        SettingsChoiceAppearance.DrawRadioButton(graphics, left, item.Height, menu.DeviceDpi, outline, dot, item.Checked);
     }
 }
 
@@ -1333,11 +1362,12 @@ internal sealed class SettingsChoiceAppearance {
         Color background = button.Enabled && hovered ? colors.Hover : button.BackColor;
         using (var brush = new SolidBrush(background)) graphics.FillRectangle(brush, button.ClientRectangle);
 
+        Color outline = colors.ChoiceOutline(isChecked && button.Enabled);
+        Color mark = button.Enabled ? colors.CheckedChoiceMark : outline;
         if (radio) {
-            Color ink = colors.RadioOutline(isChecked && button.Enabled, hovered);
-            DrawRadioButton(graphics, button.Padding.Left, button.Height, button.DeviceDpi, ink, isChecked);
+            DrawRadioButton(graphics, button.Padding.Left, button.Height, button.DeviceDpi, outline, mark, isChecked);
         } else {
-            DrawCheckBox(graphics, background, isChecked);
+            DrawCheckBox(graphics, outline, mark, isChecked);
         }
 
         int left = button.Padding.Left + GlyphSize + ScalePixel(LabelGap);
@@ -1351,27 +1381,33 @@ internal sealed class SettingsChoiceAppearance {
         }
     }
 
-    internal static void DrawRadioButton(Graphics graphics, int left, int height, int dpi, Color ink, bool isChecked) {
+    internal static void DrawRadioButton(Graphics graphics, int left, int height, int dpi, Color outlineColor, Color dotColor, bool isChecked) {
         int size = RadioSize(dpi);
-        float x = left + 0.5f, y = (height - size) / 2 + 0.5f;
-        float edge = size - 1, cut = ScalePixel(4, dpi);
+        float centerX = left + size / 2f, centerY = height / 2f;
+        int stroke = ScalePixel(1, dpi);
+        float radius = (size - stroke) / 2f;
+        float corner = radius - 4f * size / 14f;
         var outline = new[] {
-            new PointF(x + cut, y), new PointF(x + edge - cut, y), new PointF(x + edge, y + cut),
-            new PointF(x + edge, y + edge - cut), new PointF(x + edge - cut, y + edge),
-            new PointF(x + cut, y + edge), new PointF(x, y + edge - cut), new PointF(x, y + cut)
+            new PointF(centerX - corner, centerY - radius), new PointF(centerX + corner, centerY - radius),
+            new PointF(centerX + radius, centerY - corner), new PointF(centerX + radius, centerY + corner),
+            new PointF(centerX + corner, centerY + radius), new PointF(centerX - corner, centerY + radius),
+            new PointF(centerX - radius, centerY + corner), new PointF(centerX - radius, centerY - corner)
         };
         SmoothingMode smoothing = graphics.SmoothingMode;
+        PixelOffsetMode pixelOffset = graphics.PixelOffsetMode;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.PixelOffsetMode = PixelOffsetMode.Half;
         if (isChecked) {
             float diameter = ScalePixel(6, dpi);
-            using (var brush = new SolidBrush(ink))
-                graphics.FillEllipse(brush, x + (edge - diameter) / 2, y + (edge - diameter) / 2, diameter, diameter);
+            using (var brush = new SolidBrush(dotColor))
+                graphics.FillEllipse(brush, centerX - diameter / 2, centerY - diameter / 2, diameter, diameter);
         }
-        using (var pen = new Pen(ink, ScalePixel(1, dpi))) graphics.DrawPolygon(pen, outline);
+        using (var pen = new Pen(outlineColor, stroke)) graphics.DrawPolygon(pen, outline);
+        graphics.PixelOffsetMode = pixelOffset;
         graphics.SmoothingMode = smoothing;
     }
 
-    void DrawCheckBox(Graphics graphics, Color background, bool isChecked) {
+    void DrawCheckBox(Graphics graphics, Color outlineColor, Color markColor, bool isChecked) {
         int size = GlyphSize;
         float x = button.Padding.Left + 0.5f, y = (button.Height - size) / 2 + 0.5f;
         float edge = size - 1, cut = ScalePixel(4);
@@ -1381,15 +1417,8 @@ internal sealed class SettingsChoiceAppearance {
         };
         SmoothingMode smoothing = graphics.SmoothingMode;
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        Color fillColor = button.Enabled ? colors.ControlFill : colors.ControlOutline;
-        Color outlineColor = isChecked && !hovered ? fillColor : colors.ControlOutline;
         if (isChecked) {
-            if (button.Enabled) {
-                fillColor = colors.CheckedBoxFill;
-                outlineColor = colors.CheckedBoxOutline;
-            }
-            using (var brush = new SolidBrush(fillColor)) graphics.FillPolygon(brush, outline);
-            using (var pen = new Pen(button.Enabled ? colors.ControlText : background, ScalePixel(2))) {
+            using (var pen = new Pen(markColor, ScalePixel(2))) {
                 pen.StartCap = pen.EndCap = LineCap.Round;
                 pen.LineJoin = LineJoin.Round;
                 graphics.DrawLines(pen, new[] { new PointF(x + edge * 0.25f, y + edge * 0.51f),
