@@ -1,8 +1,10 @@
 # Armoury Crate Mode Switcher
 
-**Unofficial project.** This utility is independently maintained and has no affiliation, sponsorship, or endorsement from ASUS. References to ASUS and Armoury Crate identify the hardware and software it works with.
+Switch directly between Silent, Performance, and Turbo on compatible ASUS laptops using the system tray, hotkeys, Start menu shortcuts, or desktop context menu. The switcher keeps the selected mode in sync with Armoury Crate and shows the native ASUS on-screen display when available.
 
-Switch directly between Silent, Performance, and Turbo using keyboard shortcuts, the system tray, or a separate **Armoury Crate Modes** desktop context menu. Requests go through Armoury Crate's service so its operating-mode selection stays in sync.
+[Download the latest Windows installer](https://github.com/notuxius/armoury-crate-mode-switcher/releases/latest)
+
+**Unofficial project.** This utility is independently maintained and has no affiliation, sponsorship, or endorsement from ASUS. References to ASUS and Armoury Crate identify the hardware and software it works with.
 
 **For ASUS laptops whose Armoury Crate service exposes compatible operating modes.** Setup checks the ASUS manufacturer, 64-bit Windows, the running service and session endpoint, and published mode capabilities instead of requiring an exact model. Tested on the ROG Zephyrus M16 GU604VZ; other models have not yet been independently tested. The utility uses an undocumented ASUS interface, which may change with ASUS updates.
 
@@ -18,10 +20,9 @@ Switch directly between Silent, Performance, and Turbo using keyboard shortcuts,
 - A windowless background helper starts at sign-in by default and handles requests immediately.
 - The system tray displays the current mode even when the desktop right-click menu is disabled. Hover for its name. Left-click to choose a mode. Right-click for **Settings** or **Exit**. If Windows puts the icon in the overflow menu, drag it next to the clock to keep it visible.
 - Daily switching has no administrator prompt, confirmation dialog, or terminal window. Installation requires elevation once.
-- The original installed ASUS OSD displays successful changes when available.
-- An independent **Armoury Crate Modes** submenu stays available when Armoury Crate's Game Library menu is disabled or recreated. Setup offers Automatic, Top, or Bottom placement on the desktop menu. Automatic uses Nilesoft to place it directly above ArmouryCrate; if that menu is hidden, it stays in the same section before Unblock or the next available NVIDIA/New entry.
-- An optional desktop shortcut opens the tray app. Upgrading removes only our mode commands from the old Game Library integration, retaining its other entries.
-- With Nilesoft Shell 1.9 or later, the desktop submenu adds a small selection badge to each mode icon, and the tray mode picker uses the same radio buttons as Settings. Without Nilesoft, both menus use a trailing checkmark and Automatic leaves desktop placement to Windows.
+- The native ASUS on-screen display labels the Performance profile **Performance**.
+- The independent **Armoury Crate Modes** submenu works even when Armoury Crate's Game Library menu is disabled. Choose **Automatic**, **Top**, or **Bottom** in setup or tray settings. With Nilesoft, Automatic places the submenu directly above ArmouryCrate when visible. It falls back to Unblock, an NVIDIA menu, or New, in that order, then to the middle if none are present.
+- With Nilesoft Shell 1.9 or later, a filled badge marks the active mode in the desktop submenu, and a radio button marks it in the tray picker. Without Nilesoft, both menus use a trailing checkmark and Automatic uses Windows' default placement.
 - Selection follows changes made through Armoury Crate and Fn+F5. The classic-menu watcher uses registry notifications, with a periodic service health check. Reopen the context menu to see the current selection.
 - If several requests arrive during a switch, the helper applies the newest pending request after the current switch finishes.
 
@@ -49,9 +50,10 @@ The Armoury Crate app window can remain closed after initialization, but its ser
 
 1. Install the ASUS prerequisites and open Armoury Crate once. Its Game Library right-click menu can remain disabled.
 2. Download `Armoury-Crate-Mode-Switcher-v*-Setup.exe` from the [latest GitHub release](https://github.com/notuxius/armoury-crate-mode-switcher/releases/latest).
-3. Sign in to the Windows administrator account that will use the shortcuts. Run the installer and approve the Windows setup prompt. Review **ASUS software and artwork**, which links to ASUS's general software license. On **Hotkeys and desktop right-click menu**, choose whether to enable hotkeys, show the submenu, and where to place it. On **Installation options**, set your shortcut and mode icon preferences. On **Ready to Install**, choose **Start with Windows** and **Start app after installation** before clicking **Install**. Setup applies the Windows startup choice and, if selected, starts the tray app before showing **Finish**.
-4. If Nilesoft is installed, hold Ctrl while right-clicking the desktop once to reload its configuration.
-5. Use the hotkeys, or right-click the desktop and open **Armoury Crate Modes**. On the default Windows 11 menu, choose **Show more options** first.
+3. Sign in to the Windows administrator account that will use the shortcuts, run the installer, and approve the Windows setup prompt. Review **ASUS software and artwork** for details on the service interface and local icon extraction, plus a link to ASUS's general software license. This page appears with either icon choice.
+4. Choose your hotkey and desktop menu preferences. Under **Installation options**, choose your shortcuts and opt in to **Use Armoury Crate mode icons** if you want the installed ASUS artwork. On **Ready to Install**, set **Start with Windows** and **Start app after installation**, then click **Install**. Setup applies your startup choice and starts the tray app before showing **Finish** if you selected that option.
+5. If Nilesoft is installed, hold Ctrl while right-clicking the desktop once to reload its configuration.
+6. Left-click the tray icon to choose a mode or use Ctrl+Alt+S/P/T. If you enabled **Armoury Crate Modes**, open it from the desktop right-click menu. On the default Windows 11 menu, choose **Show more options** first.
 
 By default, setup enables hotkeys and Windows startup, starts the app after installation, and adds Start menu shortcuts. The desktop shortcut starts unchecked every time you run setup. Select it during an upgrade to keep an existing shortcut created by setup. Setup remembers the hotkey, Windows startup, Start menu shortcut, and desktop menu preferences when you rerun it. The app launch checkbox applies to the current installation. The installer accepts `/MenuPosition=Auto`, `/MenuPosition=Top`, or `/MenuPosition=Bottom` and the standard Inno Setup silent switches.
 
@@ -60,6 +62,8 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 ## Build
 
 Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.2` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+
+On GitHub, the release workflow tests the installer and publishes it with the release notes from the annotated version tag.
 
 ## Selection and troubleshooting
 
