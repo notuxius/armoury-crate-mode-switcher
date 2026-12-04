@@ -45,7 +45,7 @@ OutputBaseFilename=Armoury-Crate-Mode-Switcher-v{#AppVersion}-Setup
 
 [Messages]
 SetupWindowTitle=Setup - %1 v{#AppVersion}
-WelcomeLabel2=Unofficial utility for ASUS Armoury Crate.%n%nIndependently maintained, with no affiliation, sponsorship, or endorsement from ASUS.
+WelcomeLabel2=Unofficial utility for ASUS Armoury Crate.%n%nNo ASUS affiliation, sponsorship, or endorsement.
 FinishedLabelNoIcons=When the mode switcher is running, left-click its tray icon to switch modes or right-click it to open Settings.%n%nIf you use Nilesoft Shell, hold Ctrl while right-clicking the desktop once to reload its menu.
 
 [Files]
@@ -203,7 +203,7 @@ begin
   AsusSoftwareText.AutoSize := False;
   AsusSoftwareText.Width := AsusSoftwarePage.SurfaceWidth;
   AsusSoftwareText.UseVisualStyle := HighContrastActive;
-  AsusSoftwareText.Caption := 'This independent utility uses an undocumented interface in your installed Armoury Crate service.' + #13#10#13#10 +
+  AsusSoftwareText.Caption := 'The switcher uses an undocumented interface in your installed Armoury Crate service.' + #13#10#13#10 +
     'If you enable ASUS mode icons, setup copies and recolors artwork locally from the installed ASUS software. ' +
     'The ASUS artwork is outside the project''s MIT license.' + #13#10#13#10 +
     '<a href="{#ASUSTermsURL}">View ASUS''s general software license</a>';
@@ -262,8 +262,7 @@ begin
   IconNotice.Left := ScaleX(20);
   IconNotice.Top := OptionsPage.CheckListBox.Top + OptionsPage.CheckListBox.Height + ScaleY(4);
   IconNotice.Width := OptionsPage.SurfaceWidth - IconNotice.Left;
-  IconNotice.Caption := 'Setup copies and recolors icons locally from the installed ASUS software for the tray and desktop menu. ' +
-    'These icons are outside the project''s MIT license.';
+  IconNotice.Caption := 'Setup makes local light and dark copies of the installed ASUS icons for the tray and desktop menu.';
   if OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
     ReadPreference('UseArmouryCrateIcons', FileExists(ExpandConstant('{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe'))) and
     not RegValueExists(HKCU, PreferencesKey, 'ArmouryCrateIconsOptIn') then

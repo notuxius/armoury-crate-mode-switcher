@@ -53,7 +53,7 @@ function Show-AsusSoftwareNotice {
 
         $notice = New-Object Windows.Forms.Label
         $notice.Text = 'Review the terms supplied with your ASUS software.' + [Environment]::NewLine + [Environment]::NewLine +
-            'This independent utility uses an undocumented interface in your installed Armoury Crate service.' + [Environment]::NewLine + [Environment]::NewLine +
+            'The switcher uses an undocumented interface in your installed Armoury Crate service.' + [Environment]::NewLine + [Environment]::NewLine +
             "If you enable ASUS mode icons, setup copies and recolors artwork locally from the installed ASUS software. The ASUS artwork is outside the project's MIT license."
         $notice.Location = [Drawing.Point]::new(20, 18)
         $notice.Size = [Drawing.Size]::new(450, 150)
@@ -201,14 +201,14 @@ public class AsusModeSetupDialog : Form {
         }
         $options.ArmouryCrateIcons.Enabled = $ArmouryCrateIconsAvailable
         $iconNotice = New-Object Windows.Forms.Label
-        $iconNotice.Text = "Setup copies and recolors icons locally from the installed ASUS software for the tray and desktop menu. These icons are outside the project's MIT license."
+        $iconNotice.Text = 'Setup makes local light and dark copies of the installed ASUS icons for the tray and desktop menu.'
         if ($ArmouryCrateIconsAvailable -and $ArmouryCrateIconsNeedConfirmation) {
             $iconNotice.Text += "`r`n`r`nSelect this checkbox to use ASUS icons after upgrading."
         }
         $iconNotice.Location = [Drawing.Point]::new(40, $optionTop)
         $iconNotice.Size = [Drawing.Size]::new(430, 90)
         $notice = New-Object Windows.Forms.Label
-        $notice.Text = 'Unofficial utility for ASUS Armoury Crate. Independently maintained, with no affiliation, sponsorship, or endorsement from ASUS.'
+        $notice.Text = 'Unofficial utility for ASUS Armoury Crate. No ASUS affiliation, sponsorship, or endorsement.'
         $notice.Location = New-Object Drawing.Point(20,448)
         $notice.Size = New-Object Drawing.Size(450,48)
         $install = New-Object Windows.Forms.Button

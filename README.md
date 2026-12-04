@@ -18,7 +18,7 @@ Switch directly between Silent, Performance, and Turbo on compatible ASUS laptop
 
 - Direct mode selection without cycling through intermediate modes.
 - A windowless background helper starts at sign-in by default and handles requests immediately.
-- The system tray displays the current mode even when the desktop right-click menu is disabled. Hover for its name. Left-click to choose a mode. Right-click for **Settings** or **Exit**. If Windows puts the icon in the overflow menu, drag it next to the clock to keep it visible.
+- The system tray displays the current mode even when the desktop right-click menu is disabled. Hover for its name. Left-click to choose a mode. Right-click for **Settings** or **Exit**. Click the same button again to close its menu. If Windows puts the icon in the overflow menu, drag it next to the clock to keep it visible.
 - Daily switching has no administrator prompt, confirmation dialog, or terminal window. Installation requires elevation once.
 - The native ASUS on-screen display labels the Performance profile **Performance**.
 - The independent **Armoury Crate Modes** submenu works even when Armoury Crate's Game Library menu is disabled. Choose **Automatic**, **Top**, or **Bottom** in setup or tray settings. With Nilesoft, Automatic places the submenu directly above ArmouryCrate when visible. It falls back to Unblock, an NVIDIA menu, or New, in that order, then to the middle if none are present.
@@ -61,7 +61,7 @@ To remove the utility, use **Settings → Apps → Installed apps → Armoury Cr
 
 ## Build
 
-Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.2` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
+Run `Build.ps1` with Windows PowerShell to compile the windowless `AsusMode.exe`. To build the release installer, install Inno Setup 6.6 or later and run `./Build-Installer.ps1 -Version 1.13.5` for this release. The resulting installer is in `dist` and includes the compiled helper. Setup prepares the menu icons during installation.
 
 On GitHub, the release workflow tests the installer and publishes it with the release notes from the annotated version tag.
 

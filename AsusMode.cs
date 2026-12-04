@@ -5,6 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -573,6 +574,9 @@ internal sealed class ModeWatcher : ApplicationContext {
 internal sealed class ModeTray : IDisposable {
     const uint ImageIcon = 1;
     const uint LoadFromFile = 0x0010;
+    const int LowLevelMouseHook = 14;
+    const int LeftButtonDown = 0x0201, LeftButtonUp = 0x0202;
+    const int RightButtonDown = 0x0204, RightButtonUp = 0x0205;
     readonly NotifyIcon notification = new NotifyIcon();
     readonly ContextMenuStrip modeMenu = CreateMenu();
     readonly ContextMenuStrip actionMenu = CreateMenu(tintImages: true);
@@ -583,10 +587,36 @@ internal sealed class ModeTray : IDisposable {
     readonly Icon appIcon;
     readonly Font menuFont;
     readonly ModeHotkeys hotkeys;
+    readonly MouseHook observeMouse;
     SettingsWindow settings;
-    IntPtr taskbar;
+    Rectangle trayIconBounds;
+    MouseButtons openMenuButton, dismissPress;
+    IntPtr taskbar, mouseHook;
     int selected = -1;
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct NotificationIconId {
+        public uint Size;
+        public IntPtr Window;
+        public uint Id;
+        public Guid Guid;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    delegate IntPtr MouseHook(int code, IntPtr message, IntPtr data);
+
+    [DllImport("shell32.dll")]
+    static extern int Shell_NotifyIconGetRect(ref NotificationIconId id, out NativeRect bounds);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern IntPtr SetWindowsHookEx(int kind, MouseHook callback, IntPtr module, uint thread);
+    [DllImport("user32.dll")]
+    static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")]
+    static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")]
@@ -598,6 +628,7 @@ internal sealed class ModeTray : IDisposable {
 
     internal ModeTray(Action<int> requestMode, Action exit, ModeHotkeys hotkeys) {
         this.hotkeys = hotkeys;
+        observeMouse = ObserveMouse;
         try {
             menuFont = SystemFonts.MenuFont;
             modeMenu.Font = actionMenu.Font = menuFont;
@@ -630,7 +661,9 @@ internal sealed class ModeTray : IDisposable {
             // Show Settings once the tray popup has released its menu focus.
             actionMenu.Items.Add("Settings", settingsImage, delegate { actionMenu.BeginInvoke((Action)OpenSettings); });
             actionMenu.Items.Add("Exit", exitImage, delegate { exit(); });
-            notification.MouseClick += ShowMenu;
+            modeMenu.Closed += OnMenuClosed;
+            actionMenu.Closed += OnMenuClosed;
+            notification.MouseUp += ToggleMenu;
         } catch { Dispose(); throw; }
     }
 
@@ -773,28 +806,81 @@ internal sealed class ModeTray : IDisposable {
             return;
         }
         settings = new SettingsWindow(appIcon, hotkeys);
-        settings.Show();
+        settings.ShowPrepared();
         settings.Activate();
     }
 
-    void ShowMenu(object sender, MouseEventArgs click) {
-        ContextMenuStrip menu;
-        switch (click.Button) {
-            case MouseButtons.Left:
-                actionMenu.Close();
-                menu = modeMenu;
-                break;
-            case MouseButtons.Right:
-                modeMenu.Close();
-                menu = actionMenu;
-                break;
-            default:
-                return;
+    Rectangle GetTrayIconBounds() {
+        // .NET Framework's NotifyIcon keeps the shell registration's HWND and ID private.
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var window = typeof(NotifyIcon).GetField("window", fields).GetValue(notification) as NativeWindow;
+        if (window == null || window.Handle == IntPtr.Zero) return Rectangle.Empty;
+        var id = new NotificationIconId {
+            Size = (uint)Marshal.SizeOf(typeof(NotificationIconId)),
+            Window = window.Handle,
+            Id = unchecked((uint)(int)typeof(NotifyIcon).GetField("id", fields).GetValue(notification))
+        };
+        NativeRect bounds;
+        return Shell_NotifyIconGetRect(ref id, out bounds) == 0
+            ? Rectangle.FromLTRB(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom) : Rectangle.Empty;
+    }
+
+    IntPtr ObserveMouse(int code, IntPtr message, IntPtr data) {
+        if (code == 0) {
+            int kind = message.ToInt32();
+            if (kind == LeftButtonDown || kind == RightButtonDown) {
+                MouseButtons button = kind == LeftButtonDown ? MouseButtons.Left : MouseButtons.Right;
+                // Capture the press before Explorer can dismiss the popup and forward its click.
+                dismissPress = button == openMenuButton && trayIconBounds.Contains(Marshal.PtrToStructure<Point>(data))
+                    ? button : MouseButtons.None;
+            } else if ((kind == LeftButtonUp && dismissPress == MouseButtons.Left) ||
+                       (kind == RightButtonUp && dismissPress == MouseButtons.Right)) {
+                if (!trayIconBounds.Contains(Marshal.PtrToStructure<Point>(data))) dismissPress = MouseButtons.None;
+            }
+            StopTrackingIfIdle();
         }
+        return CallNextHookEx(IntPtr.Zero, code, message, data);
+    }
+
+    void OnMenuClosed(object sender, ToolStripDropDownClosedEventArgs close) {
+        openMenuButton = MouseButtons.None;
+        // WinForms may report a tray press as CloseCalled as well as a focus change.
+        if (close.CloseReason == ToolStripDropDownCloseReason.Keyboard ||
+            close.CloseReason == ToolStripDropDownCloseReason.ItemClicked) dismissPress = MouseButtons.None;
+        StopTrackingIfIdle();
+    }
+
+    void StopTrackingIfIdle() {
+        if (openMenuButton == MouseButtons.None && dismissPress == MouseButtons.None) StopTracking();
+    }
+
+    void StopTracking() {
+        if (mouseHook == IntPtr.Zero) return;
+        UnhookWindowsHookEx(mouseHook);
+        mouseHook = IntPtr.Zero;
+    }
+
+    void ToggleMenu(object sender, MouseEventArgs click) {
+        if (click.Button != MouseButtons.Left && click.Button != MouseButtons.Right) return;
+        ContextMenuStrip menu = click.Button == MouseButtons.Left ? modeMenu : actionMenu;
+        bool hide = click.Button == dismissPress;
+        dismissPress = MouseButtons.None;
+        if (hide || menu.Visible) {
+            if (menu.Visible) menu.Close();
+            StopTrackingIfIdle();
+            return;
+        }
+        (menu == modeMenu ? actionMenu : modeMenu).Close();
+        Rectangle bounds = GetTrayIconBounds();
         // Give the popup a foreground owner so the menu loop sees Escape and outside clicks.
         if (menuOwner.Handle == IntPtr.Zero) menuOwner.CreateHandle(new CreateParams());
         SetForegroundWindow(menuOwner.Handle);
         menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveLeft);
+        if (!menu.Visible) return;
+        openMenuButton = click.Button;
+        trayIconBounds = bounds;
+        if (mouseHook == IntPtr.Zero && !bounds.IsEmpty)
+            mouseHook = SetWindowsHookEx(LowLevelMouseHook, observeMouse, GetModuleHandle(null), 0);
     }
 
     internal void Update(string mode, bool serviceAvailable) {
@@ -826,6 +912,7 @@ internal sealed class ModeTray : IDisposable {
     }
 
     public void Dispose() {
+        StopTracking();
         notification.Dispose();
         modeMenu.Dispose();
         actionMenu.Dispose();
@@ -933,9 +1020,9 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
         var menu = e.Item.Owner as ToolStripDropDownMenu;
-        if (menu != null && menu.ShowCheckMargin) {
-            // Tighten the gap left by WinForms' separate check and image columns.
-            int shift = (int)Math.Round(10 * menu.DeviceDpi / 96.0);
+        if (menu != null && menu.ShowImageMargin) {
+            // Keep the same icon-to-label gap with and without WinForms' check column.
+            int shift = (int)Math.Round((menu.ShowCheckMargin ? 10 : 7) * menu.DeviceDpi / 96.0);
             Rectangle bounds = e.TextRectangle;
             bounds.Offset(e.Item.RightToLeft == RightToLeft.Yes ? shift : -shift, 0);
             e.TextRectangle = bounds;
@@ -954,12 +1041,15 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
 }
 
 internal sealed class SettingsWindow : Form {
+    const int DwmwaCloak = 13;
     readonly TrayColors colors = new TrayColors();
     readonly TableLayoutPanel rows;
     readonly Label status;
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    [DllImport("user32.dll")]
+    static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
 
     internal SettingsWindow(Icon icon, ModeHotkeys hotkeys) {
         Text = "Armoury Crate Mode Switcher Settings";
@@ -990,6 +1080,18 @@ internal sealed class SettingsWindow : Form {
         rows.Controls.Add(status);
         rows.Controls.Add(CreateFooter());
         Controls.Add(rows);
+    }
+
+    internal void ShowPrepared() {
+        const uint invalidate = 0x0001, erase = 0x0004, allChildren = 0x0080, updateNow = 0x0100;
+        // Keep the window out of view while WinForms lays out and paints its controls.
+        SetWindowAttribute(DwmwaCloak, 1);
+        try {
+            Show();
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, invalidate | erase | allChildren | updateNow);
+        } finally {
+            SetWindowAttribute(DwmwaCloak, 0);
+        }
     }
 
     Control CreateFooter() {

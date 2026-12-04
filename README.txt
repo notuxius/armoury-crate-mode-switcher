@@ -28,6 +28,7 @@ Start > ASUS Mode Shortcuts also contains clickable mode entries.
 The background helper starts automatically at sign-in; it has no visible window.
 The tray displays the current mode even if the desktop menu is off. Hover for the
 full name. Left-click to open the mode picker with the current mode marked.
+Click the same mouse button again to close its tray menu.
 Right-click and select Settings to toggle hotkeys, the desktop submenu, and
 startup at sign-in. When the desktop submenu is enabled, choose Automatic,
 Top, or Bottom for its position. The choice is saved even if you hide the
