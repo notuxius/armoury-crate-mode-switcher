@@ -39,8 +39,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tagged_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
-          test "$tagged_commit" = "$GITHUB_SHA"
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.sha')
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha")
+          test "$(jq -r '.object.sha' <<< "$tag")" = "$GITHUB_SHA"
+          jq -er '.message | select(length > 0)' <<< "$tag" > "$RUNNER_TEMP/release-notes.md"
           gh release create "$GITHUB_REF_NAME" "Armoury-Crate-Mode-Switcher-$GITHUB_REF_NAME-Setup.exe" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md" \
             --title "Armoury Crate Mode Switcher $GITHUB_REF_NAME"
