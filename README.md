@@ -89,3 +89,9 @@ Armoury Crate can show a popup when its service processes a shortcut or tray req
 ## License
 
 The project’s original code, documentation, and icons are available under the [MIT License](LICENSE). The locally extracted mode icons and the native popup artwork come from the installed ASUS software and are outside the project's MIT license.
+
+### Historical releases
+
+The v1.0.0 and v1.1.0 source archives predate this project's MIT license and omit the ASUS icon files mentioned in their READMEs. The installer ZIPs for both versions have been retired.
+
+The v1.12.0 and v1.12.4 installers can enable ASUS mode icons by default when the installed artwork is available. The [current installer](https://github.com/notuxius/armoury-crate-mode-switcher/releases/latest) requires an opt-in.

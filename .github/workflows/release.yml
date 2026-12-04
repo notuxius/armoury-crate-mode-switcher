@@ -42,5 +42,5 @@ jobs:
           tagged_commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
           test "$tagged_commit" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" "Armoury-Crate-Mode-Switcher-$GITHUB_REF_NAME-Setup.exe" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --notes '**Unofficial utility for ASUS Armoury Crate.** Independently maintained, with no affiliation, sponsorship, or endorsement from ASUS.'
+            --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag \
+            --title "Armoury Crate Mode Switcher $GITHUB_REF_NAME"
