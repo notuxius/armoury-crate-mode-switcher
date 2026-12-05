@@ -792,6 +792,11 @@ internal sealed class ModeTray : IDisposable {
             ShowImageMargin = true,
             ImageScalingSize = SystemInformation.SmallIconSize
         };
+        menu.HandleCreated += delegate {
+            const int windowCornerPreference = 33; // DWMWA_WINDOW_CORNER_PREFERENCE
+            int roundSmall = 3; // DWMWCP_ROUNDSMALL
+            DesktopWindowManager.DwmSetWindowAttribute(menu.Handle, windowCornerPreference, ref roundSmall, sizeof(int));
+        };
         int itemInset = (int)Math.Round(2 * menu.DeviceDpi / 96.0);
         menu.ItemAdded += delegate(object sender, ToolStripItemEventArgs e) {
             e.Item.Margin = new Padding(0, itemInset, 0, itemInset);
@@ -1069,14 +1074,17 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
     }
 }
 
+internal static class DesktopWindowManager {
+    [DllImport("dwmapi.dll")]
+    internal static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+}
+
 internal sealed class SettingsWindow : Form {
     const int DwmwaCloak = 13;
     readonly TrayColors colors = new TrayColors();
     readonly TableLayoutPanel rows;
     readonly Label status;
 
-    [DllImport("dwmapi.dll")]
-    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     [DllImport("user32.dll")]
     static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
 
@@ -1288,7 +1296,7 @@ internal sealed class SettingsWindow : Form {
     }
 
     void SetWindowAttribute(int attribute, int value) {
-        DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
+        DesktopWindowManager.DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
     }
 
     protected override bool ProcessDialogKey(Keys keyData) {
