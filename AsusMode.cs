@@ -956,7 +956,7 @@ internal sealed class TrayColors {
     internal readonly bool HighContrast = SystemInformation.HighContrast;
     internal readonly bool Dark;
     internal readonly Color Background, Border, Hover, Accent, Text;
-    internal readonly Color ControlFill, ControlHover, ControlPressed, ControlText, ControlOutline;
+    internal readonly Color ControlHover, ControlPressed, ControlOutline;
     internal readonly Color CheckedChoiceOutline, CheckedChoiceMark;
 
     internal static RegistryKey OpenThemeKey() {
@@ -980,10 +980,8 @@ internal sealed class TrayColors {
         Hover = Dark ? Color.FromArgb(64, 64, 64) : Color.FromArgb(235, 235, 235);
         Accent = Dark ? Color.FromArgb(255, 121, 145) : Color.FromArgb(184, 32, 69);
         Text = Dark ? Color.FromArgb(245, 245, 245) : Color.FromArgb(30, 30, 30);
-        ControlFill = Dark ? Color.FromArgb(212, 212, 212) : Color.FromArgb(48, 48, 48);
-        ControlHover = Dark ? Color.FromArgb(203, 203, 203) : Color.FromArgb(64, 64, 64);
-        ControlPressed = Dark ? Color.FromArgb(191, 191, 191) : Color.FromArgb(34, 34, 34);
-        ControlText = Dark ? Color.FromArgb(32, 32, 32) : Color.White;
+        ControlHover = Dark ? Color.FromArgb(76, 76, 76) : Color.FromArgb(223, 223, 223);
+        ControlPressed = Dark ? Color.FromArgb(86, 86, 86) : Color.FromArgb(211, 211, 211);
         ControlOutline = Dark ? Color.FromArgb(150, 150, 150) : Color.FromArgb(112, 112, 112);
         CheckedChoiceOutline = Dark ? Color.FromArgb(174, 174, 174) : Color.FromArgb(65, 65, 65);
         CheckedChoiceMark = Dark ? Color.White : Color.FromArgb(68, 68, 68);
@@ -1180,11 +1178,9 @@ internal sealed class SettingsWindow : Form {
         if (colors.HighContrast) return close;
 
         close.FlatStyle = FlatStyle.Flat;
-        // Keep the dark-theme button edge visible when the fill dims.
-        close.FlatAppearance.BorderSize = colors.Dark ? 1 : 0;
-        close.FlatAppearance.BorderColor = colors.ControlFill;
-        close.BackColor = colors.ControlFill;
-        close.ForeColor = colors.ControlText;
+        close.FlatAppearance.BorderSize = 0;
+        close.BackColor = colors.Hover;
+        close.ForeColor = colors.Text;
         close.FlatAppearance.MouseOverBackColor = colors.ControlHover;
         close.FlatAppearance.MouseDownBackColor = colors.ControlPressed;
         EventHandler updateShape = delegate {
