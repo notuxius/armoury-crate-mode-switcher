@@ -46,3 +46,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "Armoury-Crate-Mode-Switcher-$GITHUB_REF_NAME-Setup.exe" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md" \
             --title "Armoury Crate Mode Switcher $GITHUB_REF_NAME"
+  # Releases created with GITHUB_TOKEN do not trigger release: published.
+  post-publication:
+    needs: publish
+    uses: ./.github/workflows/test.yml
+    with:
+      published_tag: ${{ github.ref_name }}

@@ -1,4 +1,5 @@
 name: Test installer
+run-name: ${{ inputs.published_tag && format('Test published installer {0}', inputs.published_tag) || '' }}
 
 on:
   release:
@@ -6,10 +7,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      published_tag:
+        description: Published release tag to test (e.g. v2.2.5)
+        required: true
+        type: string
   workflow_call:
     inputs:
       version:
-        required: true
+        type: string
+      published_tag:
         type: string
 
 permissions:
@@ -21,13 +29,41 @@ jobs:
     timeout-minutes: 10
     env:
       APP_VERSION: ${{ inputs.version || '0.0.0' }}
+      PUBLISHED_TAG: ${{ inputs.published_tag || github.event.release.tag_name || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # A manual run uses the workflow from main and the source from the release.
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.published_tag) || '' }}
           persist-credentials: false
       - name: Build Inno Setup executable
+        if: env.PUBLISHED_TAG == ''
         shell: powershell
         run: ./Build-Installer.ps1 -Version $env:APP_VERSION
+      - name: Download and verify published installer ${{ env.PUBLISHED_TAG }}
+        if: env.PUBLISHED_TAG != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:PUBLISHED_TAG
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid release tag $tag" }
+          Write-Host "Testing $tag at $(git rev-parse HEAD)"
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
+          if ($release.draft -or $release.tag_name -cne $tag) { throw "Missing published release $tag" }
+          $file = "Armoury-Crate-Mode-Switcher-$tag-Setup.exe"
+          $asset = $release.assets | Where-Object name -CEQ $file
+          if (!$asset) { throw "Missing release asset $file" }
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "dist/$file" -MaximumRetryCount 3
+          $hash = (Get-FileHash -LiteralPath "dist/$file" -Algorithm SHA256).Hash
+          if ("sha256:$hash" -ne $asset.digest) { throw "SHA-256 mismatch for $file" }
+          Write-Host "Verified $file SHA-256 $hash"
+          "APP_VERSION=$($tag.Substring(1))" >> $env:GITHUB_ENV
+      - name: Build tagged helper for the Windows test suites
+        if: env.PUBLISHED_TAG != ''
+        shell: powershell
+        run: ./Build.ps1 -Version $env:APP_VERSION
       - name: Test package and uninstall cleanup
         shell: powershell
         run: ./.github/scripts/Test-Installer.ps1 -Version $env:APP_VERSION -UnsupportedHardware
@@ -41,6 +77,7 @@ jobs:
               & $_.FullName
             }
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        if: env.PUBLISHED_TAG == ''
         with:
           name: installer
           path: dist/Armoury-Crate-Mode-Switcher-v${{ env.APP_VERSION }}-Setup.exe
