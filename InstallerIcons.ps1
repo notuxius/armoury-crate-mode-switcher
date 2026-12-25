@@ -11,7 +11,7 @@ function Test-AsusModeArtworkAvailable {
 function Install-AsusModeIcons {
     param([string]$Destination, [switch]$UseArmouryCrateIcons)
 
-    foreach ($mode in @('Silent', 'Performance', 'Turbo')) {
+    foreach ($mode in @('Silent', 'Performance', 'Turbo', 'Windows', 'Manual', 'Tablet')) {
         $source = Join-Path $PSScriptRoot "icons\Fallback\$mode.ico"
         $icon = Join-Path $Destination "$mode-menu-asus6.ico"
         Copy-Item -LiteralPath $source -Destination $icon -Force

@@ -59,6 +59,9 @@ Source: "asus-mode-radio.nss"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "icons\Fallback\Silent.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "icons\Fallback\Performance.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "icons\Fallback\Turbo.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
+Source: "icons\Fallback\Windows.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
+Source: "icons\Fallback\Manual.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
+Source: "icons\Fallback\Tablet.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "Uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "InstallerRadio.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion

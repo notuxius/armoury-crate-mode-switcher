@@ -78,9 +78,14 @@ try {
                 Remove-Item -LiteralPath $linkFile.FullName
             }
         }
-        $iconNames = @("$mode-menu-asus6.ico", "$mode-tray-asus6.ico", "$mode-light-asus6.ico", "$mode-dark-asus6.ico")
-        foreach ($theme in 'Light', 'Dark') {
-            $iconNames += "$mode-radio-$theme-on.png", "$mode-radio-$theme-off.png"
+    }
+    foreach ($mode in $modes + @('Windows','Manual','Tablet')) {
+        $iconNames = @("$mode-menu-asus6.ico")
+        if ($mode -in $modes) {
+            $iconNames += "$mode-tray-asus6.ico", "$mode-light-asus6.ico", "$mode-dark-asus6.ico"
+            foreach ($theme in 'Light', 'Dark') {
+                $iconNames += "$mode-radio-$theme-on.png", "$mode-radio-$theme-off.png"
+            }
         }
         foreach ($iconName in $iconNames) {
             $icon = Join-Path $icons $iconName

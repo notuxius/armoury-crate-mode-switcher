@@ -128,7 +128,7 @@ try {
 
 $icons = Join-Path $fixture 'icons'
 New-Item -ItemType Directory -Path $icons | Out-Null
-$modes = @('Silent', 'Performance', 'Turbo')
+$modes = @('Silent', 'Performance', 'Turbo', 'Windows', 'Manual', 'Tablet')
 $oldIcon = Join-Path $icons 'Silent-menu-asus6.ico'
 [IO.File]::WriteAllText($oldIcon, 'Legacy icon')
 foreach ($variant in 'tray', 'light', 'dark') {

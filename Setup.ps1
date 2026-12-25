@@ -61,7 +61,8 @@ try {
     }
     if ($Packaged) {
         if (-not $MenuPosition) { throw 'The installer did not supply a menu position.' }
-        foreach ($asusPayloadFile in @('AsusMode.exe','asus-mode-radio.nss','icons\Fallback\Silent.ico','icons\Fallback\Performance.ico','icons\Fallback\Turbo.ico')) {
+        foreach ($asusPayloadFile in @('AsusMode.exe','asus-mode-radio.nss','icons\Fallback\Silent.ico','icons\Fallback\Performance.ico',
+                'icons\Fallback\Turbo.ico','icons\Fallback\Windows.ico','icons\Fallback\Manual.ico','icons\Fallback\Tablet.ico')) {
             if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $asusPayloadFile) -PathType Leaf)) {
                 throw "The installer payload is missing $asusPayloadFile."
             }
@@ -299,6 +300,9 @@ try {
         }
         $asusFiles += Join-Path $asusSupportDir "$mode.vbs"
         $asusRegistry += Join-Path $asusCommandStore "ASUSModeShortcuts.$mode"
+    }
+    foreach ($mode in @('Windows','Manual','Tablet')) {
+        $asusFiles += Join-Path $asusSupportDir "icons\$mode-menu-asus6.ico"
     }
     $asusFiles += $asusTaskScript
     if ($asusRadioConfig) {
