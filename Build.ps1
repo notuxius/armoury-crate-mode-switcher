@@ -9,7 +9,7 @@ $asusIcon = Join-Path $PSScriptRoot 'icons\App.ico'
 $asusVersionSource = [IO.Path]::GetTempFileName()
 try {
     [IO.File]::WriteAllText($asusVersionSource, "[assembly: System.Reflection.AssemblyInformationalVersion(`"$Version`")]")
-    & $asusCompiler /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll ('/win32icon:' + $asusIcon) ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')) ('/out:' + (Join-Path $PSScriptRoot 'AsusMode.exe')) (Join-Path $PSScriptRoot 'AsusMode.cs') $asusVersionSource
+    & $asusCompiler /nologo /target:winexe /platform:anycpu /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Management.dll /reference:System.ServiceProcess.dll /reference:Microsoft.CSharp.dll ('/win32icon:' + $asusIcon) ('/win32manifest:' + (Join-Path $PSScriptRoot 'app.manifest')) ('/out:' + (Join-Path $PSScriptRoot 'AsusMode.exe')) (Join-Path $PSScriptRoot 'AsusMode.cs') (Join-Path $PSScriptRoot 'ProximitySensor.cs') $asusVersionSource
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the windowless mode helper.' }
 } finally {
     Remove-Item -LiteralPath $asusVersionSource

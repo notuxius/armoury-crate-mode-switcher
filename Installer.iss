@@ -52,6 +52,7 @@ FinishedLabelNoIcons=When the mode switcher is running, left-click its tray icon
 Source: "Setup.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "AsusMode.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerMenu.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "InstallerShortcuts.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerIcons.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerRollback.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerRadio.ps1"; DestDir: "{tmp}"; Flags: dontcopy
@@ -63,6 +64,7 @@ Source: "icons\Fallback\Windows.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: do
 Source: "icons\Fallback\Manual.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "icons\Fallback\Tablet.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "Uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "InstallerShortcuts.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "InstallerRadio.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -220,7 +222,7 @@ begin
     'Choose whether to enable hotkeys and add the Armoury Crate Modes submenu.', '', True, False);
   HotkeysCheck := TNewCheckBox.Create(PlacementPage);
   HotkeysCheck.Parent := PlacementPage.Surface;
-  HotkeysCheck.Caption := 'Enable &hotkeys (Ctrl+Alt+S/P/T)';
+  HotkeysCheck.Caption := 'Enable &hotkeys (Ctrl+Alt+Shift+S/P/T/W/M)';
   HotkeysCheck.Width := PlacementPage.SurfaceWidth;
   HotkeysCheck.Height := ScaleY(20);
   HotkeysCheck.TabOrder := 0;
@@ -249,7 +251,7 @@ begin
   OptionsPage := CreateInputOptionPage(PlacementPage.ID, 'Installation options',
     'Choose shortcuts and mode artwork.', '', False, False);
   OptionsPage.Add('Add a &desktop shortcut');
-  OptionsPage.Add('Add Start &menu shortcuts');
+  OptionsPage.Add('Add Launch ACMS and Uninstall ACMS to the Start &menu');
   OptionsPage.Add('Use Armoury Crate mode &icons');
   OptionsPage.Values[DesktopShortcutOption] := False;
   OptionsPage.Values[StartMenuShortcutsOption] := ReadPreference('StartMenuShortcutsEnabled', True);

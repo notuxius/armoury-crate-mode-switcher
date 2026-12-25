@@ -42,8 +42,44 @@ if ($UnsupportedHardware -and -not (Select-String -LiteralPath $log -SimpleMatch
 }
 Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256
 
+# Construct the real menus without registering hotkeys, showing a tray icon or launching ASUS software.
+Add-Type -AssemblyName System.Windows.Forms
+$trayType = [Reflection.Assembly]::LoadFrom($helper).GetType('ModeTray', $true)
+$instance = [Reflection.BindingFlags]'Instance, NonPublic'
+$tray = [Activator]::CreateInstance($trayType, $instance, $null, @([Action[int]]{}, [Action]{}, $null), $null)
+try {
+    $actions = $trayType.GetField('actionMenu', $instance).GetValue($tray)
+    $picker = $trayType.GetField('modeMenu', $instance).GetValue($tray)
+    if ($actions.Items[0].Text -cne 'Launch Armoury Crate' -or $actions.Items[1].Text -cne 'Proximity sensor' -or
+        $actions.Items[1].Available -or $actions.Items[1].Enabled -or -not $actions.Items[1].Image -or
+        $actions.Items[2].Text -cne 'Settings' -or $actions.Items[3] -isnot [Windows.Forms.ToolStripSeparator] -or
+        $actions.Items[4].Text -cne 'Exit') {
+        throw 'The tray action menu has an unexpected order.'
+    }
+    $picker.PerformLayout()
+    $rowHeight = [Math]::Round(32 * $picker.DeviceDpi / 96.0)
+    if ($picker.Items[0].Height -ne $rowHeight) { throw 'The text-only tray row changed height.' }
+    # Mode artwork is loaded on installation. Use a same-size action icon to measure a populated row.
+    $picker.Items[0].Image = $actions.Items[0].Image
+    foreach ($menu in $actions, $picker) {
+        $menu.PerformLayout()
+        $scale = $menu.DeviceDpi / 96.0
+        if ($menu.Font.SizeInPoints -ne [Drawing.SystemFonts]::MenuFont.SizeInPoints -or
+            $menu.ImageScalingSize.Height -ne [Math]::Round(20 * $scale) -or
+            $menu.Items[0].Height -ne $rowHeight) {
+            throw 'Expected both tray menus to use the Windows menu font and 32-pixel rows at 100%.'
+        }
+    }
+    $icon = $actions.Items[0].Image
+    if ($icon.Height -ne $actions.ImageScalingSize.Height -or $icon.Width -ne $icon.Height) {
+        throw 'The launcher icon is missing or incorrectly sized.'
+    }
+} finally { $tray.Dispose() }
+Write-Output 'Tray action order, launcher icon and menu sizing checks passed.'
+
 . (Join-Path $source 'InstallerMenu.ps1')
 $menuKey = 'HKCU:\Software\ArmouryCrateModesTest-' + [Guid]::NewGuid().ToString('N')
+$desktopModes = [ordered]@{ Silent = 2; Performance = 4; Turbo = 8 }
 try {
     Register-AsusModeDesktopMenu -Path $menuKey -Helper $helper -Position Bottom -Enabled $false
     $menu = Get-ItemProperty -LiteralPath $menuKey
@@ -60,8 +96,27 @@ try {
     if ($menu.PSObject.Properties['Position'] -or $menu.ASUSModeShortcutsPosition -cne 'Auto') {
         throw 'Automatic placement did not clear the explicit Windows menu position.'
     }
+
+    # Run the watcher's label update against a private CommandStore fixture.
+    $refresh = $trayType.Assembly.GetType('ModeMenu').GetMethod('RefreshCommands', [Reflection.BindingFlags]'Static, NonPublic')
+    $commands = Get-Item -LiteralPath $menuKey
+    foreach ($mode in $desktopModes.Keys) {
+        $entry = New-Item -Path "$menuKey\ASUSModeShortcuts.$mode"
+        $entry.SetValue('ASUSModeShortcuts', '1')
+        $entry.SetValue('MUIVerb', "$mode  $([char]0x2713)")
+    }
+    foreach ($selected in 'Silent','Performance','Turbo','Windows','Manual','') {
+        [void]$refresh.Invoke($null, @($commands.PSObject.BaseObject, $selected))
+        foreach ($mode in $desktopModes.Keys) {
+            $entry = Get-Item -LiteralPath "$menuKey\ASUSModeShortcuts.$mode"
+            $label = if ($selected -eq $mode) { "$mode  $([char]0x25CF)" } else { $mode }
+            if ($entry.GetValue('MUIVerb') -cne $label -or $entry.GetValue('') -cne $label) {
+                throw "Incorrect Windows dot for $mode with '$selected' selected."
+            }
+        }
+    }
 } finally {
-    if (Test-Path -LiteralPath $menuKey) { Remove-Item -LiteralPath $menuKey }
+    if (Test-Path -LiteralPath $menuKey) { Remove-Item -LiteralPath $menuKey -Recurse }
 }
 
 . (Join-Path $source 'InstallerRadio.ps1')
@@ -81,7 +136,15 @@ Remove-AsusRadioMenu -Config $config -BackupFolder $fixture
 if ([IO.File]::ReadAllText($config) -cne $original -or -not (Test-Path -LiteralPath $rule)) {
     throw 'Uninstall modified an unrelated rule or its import.'
 }
-[IO.File]::WriteAllText($rule, '// ASUS Mode Shortcuts: radio selection')
+Install-AsusRadioMenu -Config $config -SourceFolder $source -BackupFolder $fixture
+$rules = [IO.File]::ReadAllText($rule) -split '(?m)^modify\('
+foreach ($mode in $desktopModes.Keys) {
+    $row = $rules | Where-Object { $_.StartsWith("in=""Armoury Crate Modes"" find='$mode' title=""$mode""") }
+    if (-not $row -or -not $row.Contains("checked=(asus_modes_selected == $($desktopModes[$mode]) ? 2 : 0)") -or
+        -not $row.Contains("ASUSModeShortcuts.$mode', (theme.islight ? 'IconLight' : 'IconDark')")) {
+        throw "Nilesoft must give $mode a plain title, its full icon and a separate radio dot."
+    }
+}
 Remove-AsusRadioMenu -Config $config -BackupFolder $fixture
 $backup = Get-ChildItem -LiteralPath $fixture -Filter 'shell-before-uninstall-*.nss' -File
 if ([IO.File]::ReadAllText($config) -cne $remaining -or
@@ -110,19 +173,6 @@ try {
                 }
             } finally { $bitmap.Dispose() }
         } finally { $frame.Dispose() }
-
-        $testIcon = Join-Path $fixture "stroke-$ink.ico"
-        $prefix = Join-Path $fixture "stroke-$ink"
-        [IO.File]::WriteAllBytes($testIcon, $ico)
-        New-AsusModeRadioIcons -IconPath $testIcon -OutputPrefix $prefix -Theme Light
-        $composite = [Drawing.Bitmap]::new("$prefix-off.png")
-        try {
-            $stroke = $composite.GetPixel(19, 14)
-            if ($stroke.A -lt 128 -or [Math]::Abs($stroke.R - $ink) -gt 4 -or $stroke.R -ne $stroke.G -or $stroke.R -ne $stroke.B) {
-                throw "The desktop radio image corrupted the mode icon stroke for gray $ink."
-            }
-        } finally { $composite.Dispose() }
-        Remove-Item -LiteralPath $testIcon, "$prefix-off.png", "$prefix-on.png"
     }
 } finally { $png.Dispose(); $glyph.Dispose() }
 
@@ -131,6 +181,8 @@ New-Item -ItemType Directory -Path $icons | Out-Null
 $modes = @('Silent', 'Performance', 'Turbo', 'Windows', 'Manual', 'Tablet')
 $oldIcon = Join-Path $icons 'Silent-menu-asus6.ico'
 [IO.File]::WriteAllText($oldIcon, 'Legacy icon')
+[IO.File]::WriteAllText((Join-Path $icons 'Performance-radio-Dark-on.png'), 'Legacy badge')
+[IO.File]::WriteAllText((Join-Path $icons 'Turbo-radio-Light-off.png'), 'Legacy badge')
 foreach ($variant in 'tray', 'light', 'dark') {
     [IO.File]::WriteAllText((Join-Path $icons "Silent-$variant-asus6.ico"), 'Stale ASUS icon')
 }
@@ -140,6 +192,9 @@ try {
     Install-AsusModeIcons -Destination $icons -UseArmouryCrateIcons
 } finally {
     $env:ProgramData = $programData
+}
+if (Get-ChildItem -LiteralPath $icons -Filter '*-radio-*.png') {
+    throw 'Setup left the obsolete desktop badges behind.'
 }
 foreach ($mode in $modes) {
     $installed = Join-Path $icons "$mode-menu-asus6.ico"
@@ -151,19 +206,6 @@ foreach ($mode in $modes) {
         if (Test-Path -LiteralPath (Join-Path $icons "$mode-$variant-asus6.ico")) {
             throw "Setup left $variant artwork for $mode without an installed ASUS icon source."
         }
-    }
-    foreach ($theme in 'Light', 'Dark') {
-        $prefix = Join-Path $icons "$mode-radio-$theme"
-        New-AsusModeRadioIcons -IconPath $installed -OutputPrefix $prefix -Theme $theme
-        $unselected = [Drawing.Bitmap]::new("$prefix-off.png")
-        $selected = [Drawing.Bitmap]::new("$prefix-on.png")
-        try {
-            if ($unselected.GetPixel(6, 18).A -lt 200 -or $unselected.GetPixel(13, 18).A -ne 0 -or
-                $unselected.GetPixel(7, 24).A -ne 0 -or $selected.GetPixel(7, 24).A -ne 255) {
-                throw "The clipped-square radio outline or selection fill is incorrect for $mode in the $theme theme."
-            }
-        } finally { $unselected.Dispose(); $selected.Dispose() }
-        Remove-Item -LiteralPath "$prefix-off.png", "$prefix-on.png"
     }
     Remove-Item -LiteralPath $installed
 }

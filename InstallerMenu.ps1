@@ -142,7 +142,7 @@ public class AsusModeSetupDialog : Form {
         $form.MinimizeBox = $true
         $form.TopMost = $true
         $hotkeysCheck = New-Object Windows.Forms.CheckBox
-        $hotkeysCheck.Text = 'Enable &hotkeys (Ctrl+Alt+S/P/T)'
+        $hotkeysCheck.Text = 'Enable &hotkeys (Ctrl+Alt+Shift+S/P/T/W/M)'
         $hotkeysCheck.Location = New-Object Drawing.Point(20,18)
         $hotkeysCheck.Size = New-Object Drawing.Size(450,30)
         $hotkeysCheck.Checked = $Hotkeys
@@ -185,7 +185,7 @@ public class AsusModeSetupDialog : Form {
             @{ Name = 'Startup'; Text = 'Start with Windows'; Checked = $Startup },
             @{ Name = 'StartApp'; Text = 'Start app after installation'; Checked = $StartApp },
             @{ Name = 'DesktopShortcut'; Text = 'Add a desktop short&cut'; Checked = $DesktopShortcut },
-            @{ Name = 'StartMenuShortcuts'; Text = 'Add Start &menu shortcuts'; Checked = $StartMenuShortcuts },
+            @{ Name = 'StartMenuShortcuts'; Text = 'Add the ACMS folder to the Start &menu'; Checked = $StartMenuShortcuts },
             @{ Name = 'ArmouryCrateIcons'; Text = 'Use Armoury Crate mode &icons'; Checked = $ArmouryCrateIconsAvailable -and $ArmouryCrateIcons }
         )) {
             $check = New-Object Windows.Forms.CheckBox

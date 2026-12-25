@@ -84,7 +84,6 @@ try {
     $asusSourceExe = Join-Path $PSScriptRoot 'AsusMode.exe'
     $asusServiceCheck = Start-Process -FilePath $asusSourceExe -ArgumentList '--check' -Wait -PassThru -WindowStyle Hidden
     if ($asusServiceCheck.ExitCode -ne 0) { throw 'A compatible Armoury Crate operating-mode service is required. Start the service and open Armoury Crate once, then rerun setup. See last-result.txt for the compatibility check result.' }
-    $asusWscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
 
     $asusSupportDir = Join-Path $env:ProgramData 'ASUS Mode Shortcuts'
     $asusTaskScript = Join-Path $asusSupportDir 'Set-Mode.ps1'
@@ -110,8 +109,6 @@ try {
             throw 'Sign in to the Windows account that uses the existing Armoury Crate Mode Switcher shortcuts before upgrading.'
         }
     }
-    $asusDesktop = [Environment]::GetFolderPath('Desktop')
-    $asusStartFolder = Join-Path ([Environment]::GetFolderPath('Programs')) 'ASUS Mode Shortcuts'
     $asusMenuRoot = 'HKLM:\Software\Classes\Directory\Background\shell\ArmouryCrateModes'
     $asusLegacyRoot = 'HKCU:\Software\Classes\DesktopBackground\Shell\ASUSModes'
     $asusArmouryUserMenu = 'HKCU:\Software\Classes\Directory\Background\shell\GameLibrary'
@@ -177,87 +174,34 @@ try {
         }
     }
     $asusUseArmouryCrateIcons = $asusArtworkAvailable -and $asusIconOptIn
-    $asusShell = New-Object -ComObject WScript.Shell
-    $asusAppShortcuts = @{}
-    $asusModeLinksToRemove = @()
-    foreach ($asusShortcutDestination in @(
-        @{ Folder = $asusDesktop; Enabled = $asusDesktopShortcutEnabled },
-        @{ Folder = $asusStartFolder; Enabled = $asusStartMenuShortcutsEnabled }
-    )) {
-        $asusAppShortcutPath = Join-Path $asusShortcutDestination.Folder 'Armoury Crate Mode Switcher.lnk'
-        $asusShortcutItem = Get-Item -LiteralPath $asusAppShortcutPath -Force -ErrorAction SilentlyContinue
-        if ($asusShortcutItem) {
-            $asusOwnedLink = $false
-            if (-not ($asusShortcutItem.Attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint))) {
-                $asusExistingLink = $asusShell.CreateShortcut($asusAppShortcutPath)
-                $asusOwnedLink = $asusExistingLink.TargetPath -eq $asusUserLauncher -and $asusExistingLink.Arguments -eq '--start'
-            }
-            if (-not $asusOwnedLink) {
-                if ($asusShortcutDestination.Enabled) { throw "Setup cannot replace the unrelated shortcut $asusAppShortcutPath." }
-                continue
-            }
-        }
-        if ($asusShortcutDestination.Enabled -or $asusShortcutItem) {
-            $asusAppShortcuts[$asusAppShortcutPath] = $asusShortcutDestination.Enabled
-        }
-    }
-    $asusModes = @(
-        @{ Name = 'Silent'; Hotkey = 'CTRL+ALT+S'; MenuKey = '01Silent' },
-        @{ Name = 'Performance'; Hotkey = 'CTRL+ALT+P'; MenuKey = '02Performance' },
-        @{ Name = 'Turbo'; Hotkey = 'CTRL+ALT+T'; MenuKey = '03Turbo' }
-    )
-
-    # Avoid overwriting unrelated tasks or shortcuts with matching names.
     Write-AsusSetupStage 'Checking existing shortcuts and recovery tasks...'
+    . (Join-Path $PSScriptRoot 'InstallerShortcuts.ps1')
+    $asusUninstaller = Get-AsusUninstaller
+    if ($Packaged -and -not $CheckOnly -and $asusStartMenuShortcutsEnabled -and -not $asusUninstaller) {
+        throw 'Could not locate the registered Armoury Crate Mode Switcher uninstaller.'
+    }
+    $asusShortcutChanges = @(Get-AsusShortcutChanges -Launcher $asusUserLauncher -Helper $asusHelper -Uninstaller $asusUninstaller `
+        -StartEnabled $asusStartMenuShortcutsEnabled -DesktopEnabled $asusDesktopShortcutEnabled)
+    $asusModes = @('Silent', 'Performance', 'Turbo')
     foreach ($asusMode in $asusModes) {
-        $asusModeCommandKey = Join-Path $asusCommandStore ('ASUSModeShortcuts.' + $asusMode.Name)
+        $asusModeCommandKey = Join-Path $asusCommandStore ('ASUSModeShortcuts.' + $asusMode)
         if ((Test-Path -LiteralPath $asusModeCommandKey) -and
             (Get-ItemProperty -LiteralPath $asusModeCommandKey -Name ASUSModeShortcuts -ErrorAction SilentlyContinue).ASUSModeShortcuts -ne '1') {
             throw 'An unrelated mode command already uses this package command name.'
         }
-        $asusTaskName = 'ASUS ' + $asusMode.Name + ' Mode'
+        $asusTaskName = 'ASUS ' + $asusMode + ' Mode'
         $asusExistingTask = Get-ScheduledTask -TaskName $asusTaskName -TaskPath '\' -ErrorAction SilentlyContinue
         if ($asusExistingTask) {
-            $asusKnownPath = if ($asusMode.Name -eq 'Silent') { Join-Path $env:ProgramData 'ASUS Silent Mode\Silent.ps1' } else { $asusTaskScript }
+            $asusKnownPath = if ($asusMode -eq 'Silent') { Join-Path $env:ProgramData 'ASUS Silent Mode\Silent.ps1' } else { $asusTaskScript }
             $asusExistingActions = @($asusExistingTask.Actions)
             $asusOldTask = $asusExistingActions.Count -eq 1 -and $asusExistingActions[0].Execute -eq $asusPowerShell -and
                 ($asusExistingActions[0].Arguments -like ('*"' + $asusTaskScript + '"*') -or
                  $asusExistingActions[0].Arguments -like ('*"' + $asusKnownPath + '"*'))
             $asusNewTask = $asusExistingActions.Count -eq 1 -and $asusExistingActions[0].Execute -eq $asusHelper -and
-                $asusExistingActions[0].Arguments -eq ('--apply ' + $asusMode.Name)
+                $asusExistingActions[0].Arguments -eq ('--apply ' + $asusMode)
             if (-not $asusOldTask -and -not $asusNewTask) {
                 throw "An unrelated scheduled task is named $asusTaskName. Nothing has been replaced."
             }
-        }
-        foreach ($asusShortcutFolder in @($asusDesktop, $asusStartFolder)) {
-            $asusShortcutPath = Join-Path $asusShortcutFolder ($asusTaskName + '.lnk')
-            $asusShortcutItem = Get-Item -LiteralPath $asusShortcutPath -Force -ErrorAction SilentlyContinue
-            if (-not $asusShortcutItem) { continue }
-            $asusWriteModeLink = $asusShortcutFolder -eq $asusStartFolder -and $asusStartMenuShortcutsEnabled
-            if ($asusShortcutItem.Attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReparsePoint)) {
-                if ($asusWriteModeLink) { throw "Setup cannot replace the unrelated shortcut $asusShortcutPath." }
-                continue
-            }
-            $asusExistingLink = $asusShell.CreateShortcut($asusShortcutPath)
-            $asusKnownLauncher = Join-Path $asusSupportDir ($asusMode.Name + '.vbs')
-            $asusOldLauncher = Join-Path $env:ProgramData 'ASUS Silent Mode\Silent.vbs'
-            $asusOldLink = $asusExistingLink.TargetPath -eq $asusWscript -and
-                ($asusExistingLink.Arguments -like ('*"' + $asusKnownLauncher + '"*') -or
-                 ($asusMode.Name -eq 'Silent' -and $asusExistingLink.Arguments -like ('*"' + $asusOldLauncher + '"*')))
-            $asusNewLink = $asusExistingLink.TargetPath -in @($asusHelper, $asusUserLauncher) -and
-                $asusExistingLink.Arguments -eq ('--request ' + $asusMode.Name)
-            if (-not $asusOldLink -and -not $asusNewLink) {
-                if ($asusWriteModeLink) { throw "An unrelated shortcut is named $asusTaskName. Nothing has been replaced." }
-                continue
-            }
-            if (-not $asusWriteModeLink) { $asusModeLinksToRemove += $asusShortcutPath }
-        }
-    }
-
-    foreach ($asusShortcutPath in @($asusAppShortcuts.Keys) + $asusModeLinksToRemove) {
-        $asusShortcutFolder = Get-Item -LiteralPath (Split-Path -Parent $asusShortcutPath) -Force -ErrorAction SilentlyContinue
-        if ($asusShortcutFolder -and ($asusShortcutFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            throw "Setup cannot follow a symbolic link or junction: $($asusShortcutFolder.FullName)"
         }
     }
     foreach ($asusUserPath in @($asusUserPrograms, $asusUserApp, $asusUserLauncher)) {
@@ -285,24 +229,23 @@ try {
     }
     $asusWasRunning = $asusExistingWatcher -and $asusExistingWatcher.State -in @('Running','Queued')
     $asusPreviousAcl = if ($asusSupportInfo) { Get-Acl -LiteralPath $asusSupportDir }
-    $asusFiles = @($asusHelper, $asusUserLauncher) + @($asusAppShortcuts.Keys) + $asusModeLinksToRemove
+    $asusFiles = @($asusHelper, $asusUserLauncher) + @($asusShortcutChanges | ForEach-Object { $_.Path })
     $asusRegistry = @($asusInstallKey, $asusMenuRoot, $asusLegacyRoot, $asusPreferencesKey)
     $asusTasks = @($asusWatcherName)
-    foreach ($mode in $asusModes.Name) {
-        $taskName = "ASUS $mode Mode"
-        $asusTasks += $taskName
-        if ($asusStartMenuShortcutsEnabled) { $asusFiles += Join-Path $asusStartFolder "$taskName.lnk" }
-        $asusFiles += (Join-Path $asusSupportDir "icons\$mode-menu-asus6.ico"), (Join-Path $asusSupportDir "icons\$mode.png")
+    foreach ($mode in $asusModes) {
+        $asusTasks += "ASUS $mode Mode"
+        $asusFiles += Join-Path $asusSupportDir "icons\$mode.png"
         $asusFiles += Join-Path $asusSupportDir "icons\$mode-tray-asus6.ico"
-        $asusFiles += (Join-Path $asusSupportDir "icons\$mode-light-asus6.ico"), (Join-Path $asusSupportDir "icons\$mode-dark-asus6.ico")
         foreach ($theme in 'Light', 'Dark') {
             $asusFiles += (Join-Path $asusSupportDir "icons\$mode-radio-$theme-on.png"), (Join-Path $asusSupportDir "icons\$mode-radio-$theme-off.png")
         }
         $asusFiles += Join-Path $asusSupportDir "$mode.vbs"
         $asusRegistry += Join-Path $asusCommandStore "ASUSModeShortcuts.$mode"
     }
-    foreach ($mode in @('Windows','Manual','Tablet')) {
-        $asusFiles += Join-Path $asusSupportDir "icons\$mode-menu-asus6.ico"
+    foreach ($mode in $asusModes + @('Windows','Manual','Tablet')) {
+        foreach ($variant in 'menu','light','dark') {
+            $asusFiles += Join-Path $asusSupportDir "icons\$mode-$variant-asus6.ico"
+        }
     }
     $asusFiles += $asusTaskScript
     if ($asusRadioConfig) {
@@ -359,9 +302,6 @@ try {
     $asusInstalledIcons = Join-Path $asusSupportDir 'icons'
     New-Item -ItemType Directory -Path $asusInstalledIcons -Force | Out-Null
     Install-AsusModeIcons -Destination $asusInstalledIcons -UseArmouryCrateIcons:$asusUseArmouryCrateIcons
-    if ($asusStartMenuShortcutsEnabled -and -not (Test-Path -LiteralPath $asusStartFolder)) {
-        New-Item -ItemType Directory -Path $asusStartFolder | Out-Null
-    }
     Write-AsusSetupStage 'Preparing shortcut and task registration...'
     $asusPrincipal = New-ScheduledTaskPrincipal -UserId $asusIdentity.Name -LogonType Interactive -RunLevel Highest
     $asusSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
@@ -374,53 +314,24 @@ public static class AsusModeLinkRefresh {
 }
 '@
     foreach ($asusMode in $asusModes) {
-        Write-AsusSetupStage "Registering $($asusMode.Name) mode..."
-        $asusTaskName = 'ASUS ' + $asusMode.Name + ' Mode'
-        $asusAction = New-ScheduledTaskAction -Execute $asusHelper -Argument ('--apply ' + $asusMode.Name) -WorkingDirectory $asusSupportDir
-        Register-ScheduledTask -TaskName $asusTaskName -TaskPath '\' -Action $asusAction -Principal $asusPrincipal -Settings $asusSettings -Description ('On-demand ASUS ' + $asusMode.Name + ' mode. ASUS Mode Shortcuts package; no automatic triggers.') -Force | Out-Null
-        if ($asusStartMenuShortcutsEnabled) {
-            $asusShortcutPath = Join-Path $asusStartFolder ($asusTaskName + '.lnk')
-            $asusShortcut = $asusShell.CreateShortcut($asusShortcutPath)
-            $asusShortcut.TargetPath = $asusUserLauncher
-            $asusShortcut.Arguments = '--request ' + $asusMode.Name
-            $asusShortcut.WorkingDirectory = $asusUserApp
-            $asusShortcut.Description = 'Enable ' + $asusMode.Name + ' mode quietly.'
-            if ($asusHotkeysEnabled) { $asusShortcut.Description += ' ' + $asusMode.Hotkey }
-            # The resident helper owns these hotkeys; Explorer shortcut dispatch can lag.
-            $asusShortcut.Hotkey = ''
-            $asusShortcut.IconLocation = (Join-Path $asusInstalledIcons ($asusMode.Name + '-menu-asus6.ico')) + ',0'
-            $asusShortcut.WindowStyle = 7
-            $asusShortcut.Save()
-            $asusLinkBytes = [IO.File]::ReadAllBytes($asusShortcutPath)
-            $asusLinkBytes[0x15] = $asusLinkBytes[0x15] -band 0xDF
-            [IO.File]::WriteAllBytes($asusShortcutPath, $asusLinkBytes)
-            [AsusModeLinkRefresh]::SHChangeNotify(0x00002000, 0x0005, $asusShortcutPath, [IntPtr]::Zero)
-        }
-        $asusMenuEntry = Join-Path $asusCommandStore ('ASUSModeShortcuts.' + $asusMode.Name)
+        Write-AsusSetupStage "Registering $asusMode mode..."
+        $asusTaskName = 'ASUS ' + $asusMode + ' Mode'
+        $asusAction = New-ScheduledTaskAction -Execute $asusHelper -Argument ('--apply ' + $asusMode) -WorkingDirectory $asusSupportDir
+        Register-ScheduledTask -TaskName $asusTaskName -TaskPath '\' -Action $asusAction -Principal $asusPrincipal -Settings $asusSettings -Description ('On-demand ASUS ' + $asusMode + ' mode. ASUS Mode Shortcuts package; no automatic triggers.') -Force | Out-Null
+        $asusMenuEntry = Join-Path $asusCommandStore ('ASUSModeShortcuts.' + $asusMode)
         $asusMenuCommand = Join-Path $asusMenuEntry 'command'
         New-Item -Path $asusMenuCommand -Force | Out-Null
-        Set-Item -LiteralPath $asusMenuEntry -Value $asusMode.Name
+        Set-Item -LiteralPath $asusMenuEntry -Value $asusMode
         New-ItemProperty -LiteralPath $asusMenuEntry -Name ASUSModeShortcuts -Value '1' -PropertyType String -Force | Out-Null
-        New-ItemProperty -LiteralPath $asusMenuEntry -Name MUIVerb -Value $asusMode.Name -PropertyType String -Force | Out-Null
+        New-ItemProperty -LiteralPath $asusMenuEntry -Name MUIVerb -Value $asusMode -PropertyType String -Force | Out-Null
         foreach ($asusTheme in 'Light', 'Dark') {
-            $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode.Name + '-' + $asusTheme.ToLowerInvariant() + '-asus6.ico')
+            $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode + '-' + $asusTheme.ToLowerInvariant() + '-asus6.ico')
             if (-not (Test-Path -LiteralPath $asusMenuIcon -PathType Leaf)) {
-                $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode.Name + '-menu-asus6.ico')
-            }
-            $asusRadioIcon = Join-Path $asusInstalledIcons "$($asusMode.Name)-radio-$asusTheme"
-            if ($asusRadioConfig) {
-                New-AsusModeRadioIcons -IconPath $asusMenuIcon -OutputPrefix $asusRadioIcon -Theme $asusTheme
-            } else {
-                [IO.File]::Delete("$asusRadioIcon-on.png")
-                [IO.File]::Delete("$asusRadioIcon-off.png")
+                $asusMenuIcon = Join-Path $asusInstalledIcons ($asusMode + '-menu-asus6.ico')
             }
             New-ItemProperty -LiteralPath $asusMenuEntry -Name "Icon$asusTheme" -Value $asusMenuIcon -PropertyType String -Force | Out-Null
         }
-        Set-Item -LiteralPath $asusMenuCommand -Value ('"' + $asusHelper + '" --request ' + $asusMode.Name)
-    }
-    foreach ($asusShortcutPath in $asusModeLinksToRemove) {
-        Remove-Item -LiteralPath $asusShortcutPath
-        [AsusModeLinkRefresh]::SHChangeNotify(0x00000004, 0x0005, $asusShortcutPath, [IntPtr]::Zero)
+        Set-Item -LiteralPath $asusMenuCommand -Value ('"' + $asusHelper + '" --request ' + $asusMode)
     }
     # This menu belongs to the package and does not depend on ASUS Game Library.
     Write-AsusSetupStage 'Registering the desktop context menu...'
@@ -443,7 +354,7 @@ public static class AsusModeLinkRefresh {
         Remove-ItemProperty -LiteralPath $asusOldMenu -Name ASUSModeShortcutsPosition -ErrorAction SilentlyContinue
     }
     $asusMenuRefresh = Start-Process -FilePath $asusHelper -ArgumentList '--refresh-menu' -Wait -PassThru -WindowStyle Hidden
-    if ($asusMenuRefresh.ExitCode -ne 0) { throw 'Could not update mode checkmarks.' }
+    if ($asusMenuRefresh.ExitCode -ne 0) { throw 'Could not update desktop mode dots.' }
     if ($asusRadioConfig) { Write-AsusSetupStage 'Updating the Nilesoft Shell menu...' }
     Install-AsusRadioMenu -Config $asusRadioConfig -SourceFolder $PSScriptRoot -BackupFolder $asusSupportDir
     Write-AsusSetupStage 'Saving preferences and registering the background task...'
@@ -457,28 +368,17 @@ public static class AsusModeLinkRefresh {
     $asusWatcherTrigger = New-ScheduledTaskTrigger -AtLogOn -User $asusIdentity.Name
     $asusWatcherTrigger.Enabled = $asusStartupEnabled
     $asusWatcherSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
-    Register-ScheduledTask -TaskName $asusWatcherName -TaskPath '\' -Action $asusWatcherAction -Trigger $asusWatcherTrigger -Principal $asusPrincipal -Settings $asusWatcherSettings -Description 'ASUS Mode Shortcuts: handles Ctrl+Alt+S/P/T and immediate mode requests, and tracks Armoury Crate service selection.' -Force | Out-Null
+    Register-ScheduledTask -TaskName $asusWatcherName -TaskPath '\' -Action $asusWatcherAction -Trigger $asusWatcherTrigger -Principal $asusPrincipal -Settings $asusWatcherSettings -Description 'ASUS Mode Shortcuts: handles Ctrl+Alt+Shift+S/P/T/W/M and immediate mode requests, and tracks Armoury Crate service selection.' -Force | Out-Null
     $asusNewWatcherRegistered = $true
-    foreach ($asusAppShortcutPath in $asusAppShortcuts.Keys) {
-        if (-not $asusAppShortcuts[$asusAppShortcutPath]) {
-            Remove-Item -LiteralPath $asusAppShortcutPath
-            [AsusModeLinkRefresh]::SHChangeNotify(0x00000004, 0x0005, $asusAppShortcutPath, [IntPtr]::Zero)
-            continue
-        }
-        $asusAppShortcut = $asusShell.CreateShortcut($asusAppShortcutPath)
-        $asusAppShortcut.TargetPath = $asusUserLauncher
-        $asusAppShortcut.Arguments = '--start'
-        $asusAppShortcut.WorkingDirectory = $asusUserApp
-        $asusAppShortcut.Description = 'Start Armoury Crate Mode Switcher and its tray icon.'
-        $asusAppShortcut.Hotkey = ''
-        $asusAppShortcut.Save()
-        [AsusModeLinkRefresh]::SHChangeNotify(0x00002000, 0x0005, $asusAppShortcutPath, [IntPtr]::Zero)
-    }
+    Set-AsusShortcuts -Changes $asusShortcutChanges
     if ($asusStartNow) {
         Write-AsusSetupStage 'Starting the background helper...'
         $asusWatcherStatusPath = Join-Path $asusSetupLogFolder 'watcher-status.txt'
         $asusWatcherStartedUtc = [DateTime]::UtcNow
-        $asusExpectedHotkeys = if ($asusHotkeysEnabled) { 'S=True, P=True, T=True' } else { 'disabled' }
+        # A busy key is retried by the watcher and does not prevent other shortcuts from working.
+        $asusExpectedHotkeys = if ($asusHotkeysEnabled) {
+            ('S','P','T','W','M' | ForEach-Object { "$_=(?:True|False)" }) -join ', '
+        } else { 'disabled' }
         Start-ScheduledTask -TaskName $asusWatcherName -TaskPath '\'
         Write-AsusSetupStage 'Waiting for background helper confirmation (up to 12 seconds)...'
         $asusReadyTime = [Diagnostics.Stopwatch]::StartNew()
@@ -497,6 +397,9 @@ public static class AsusModeLinkRefresh {
         if (-not $asusWatcherReady) {
             throw 'The background helper did not confirm it was ready. Check watcher-status.txt for hotkey registration and watcher-error.txt for startup or menu errors.'
         }
+        if ($asusStatusLine -match '=False') {
+            Write-AsusSetupStage "Retrying unavailable hotkeys. $asusStatusLine"
+        }
     }
     # The old console-based launch path is no longer used.
     Write-AsusSetupStage 'Removing old files and refreshing Windows menus...'
@@ -505,13 +408,13 @@ public static class AsusModeLinkRefresh {
         if (Test-Path -LiteralPath $asusOldFilePath) { Remove-Item -LiteralPath $asusOldFilePath }
     }
     foreach ($asusMode in $asusModes) {
-        $asusOldPng = Join-Path $asusInstalledIcons ($asusMode.Name + '.png')
+        $asusOldPng = Join-Path $asusInstalledIcons ($asusMode + '.png')
         if (Test-Path -LiteralPath $asusOldPng -PathType Leaf) { Remove-Item -LiteralPath $asusOldPng }
     }
     [AsusModeLinkRefresh]::SHChangeNotify(0x08000000, 0, $null, [IntPtr]::Zero)
     Write-Output 'Right-click the tray icon and choose Settings to configure hotkeys, the desktop menu, and startup.'
-    Write-Output 'Hotkeys when enabled: Ctrl+Alt+S for Silent, Ctrl+Alt+P for Performance, Ctrl+Alt+T for Turbo.'
-    Write-Output 'The background checkmark watcher tracks Armoury Crate service selection.'
+    Write-Output 'Hotkeys when enabled: Ctrl+Alt+Shift+S for Silent, Ctrl+Alt+Shift+P for Performance, Ctrl+Alt+Shift+T for Turbo, Ctrl+Alt+Shift+W for Windows, Ctrl+Alt+Shift+M for Manual.'
+    Write-Output 'The background watcher tracks Armoury Crate service selection.'
     Add-Content -LiteralPath $asusSetupLog -Value ("SUCCESS $(Get-Date -Format o) MenuPosition=$MenuPosition DesktopMenuEnabled=$asusMenuEnabled HotkeysEnabled=$asusHotkeysEnabled StartWithWindows=$asusStartupEnabled StartApp=$asusStartNow DesktopShortcut=$asusDesktopShortcutEnabled StartMenuShortcuts=$asusStartMenuShortcutsEnabled ArmouryCrateIcons=$asusUseArmouryCrateIcons")
     exit 0
 } catch {
