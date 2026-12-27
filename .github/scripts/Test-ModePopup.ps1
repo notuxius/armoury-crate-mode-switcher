@@ -60,19 +60,49 @@ public static class ModePopupTest {
         throw new Exception("Matched popup was not dismissed.");
     }
 
+    sealed class Display : Form {
+        public int Code, Requests;
+        protected override void WndProc(ref Message message) {
+            if (message.Msg == 0x5F7) {
+                Code = message.WParam.ToInt32();
+                Requests++;
+                return;
+            }
+            base.WndProc(ref message);
+        }
+    }
+
     static void Check(Type type) {
         const BindingFlags timing = BindingFlags.Static | BindingFlags.NonPublic;
         if ((int)type.GetField("MatchMs", timing).GetRawConstantValue() != 450 ||
             (int)type.GetField("HoldMs", timing).GetRawConstantValue() != 150)
             throw new Exception("Expected a 450 ms match interval and a 150 ms indicator hold.");
         using (var filter = (IDisposable)Activator.CreateInstance(type, true))
-        using (var popup = new Form { ShowInTaskbar = false })
+        using (var popup = new Display { ShowInTaskbar = false })
         using (var other = new Form { ShowInTaskbar = false })
         using (var self = Process.GetCurrentProcess()) {
-            var method = type.GetMethod("Update", BindingFlags.NonPublic | BindingFlags.Instance);
-            Action<IntPtr, bool> update = (target, change) =>
-                method.Invoke(filter, new object[] { target, (uint)self.Id, change });
+            const BindingFlags instance = BindingFlags.NonPublic | BindingFlags.Instance;
+            var method = type.GetMethod("Update", instance);
+            var dismiss = type.GetMethod("Dismiss", instance);
+            Action<IntPtr, bool> update = (target, change) => {
+                method.Invoke(filter, new object[] { target, (uint)self.Id });
+                if (change) dismiss.Invoke(filter, new object[] { false });
+            };
             IntPtr window = popup.Handle;
+            var request = type.Assembly.GetType("NativeAsusOsd").GetMethod("Request", timing);
+            Func<string, bool, bool> send = (name, replace) => (bool)request.Invoke(null, new object[] {
+                window, type.Assembly.GetType("Mode").GetField(name, timing).GetValue(null), replace });
+            if (!send("Performance", false)) throw new Exception("Home request failed.");
+            Application.DoEvents();
+            if (popup.Requests != 1 || popup.Code != 0xCF00AE)
+                throw new Exception("Performance was not queued immediately.");
+            ShowWindow(window, 8);
+            if (send("Silent", false)) throw new Exception("Duplicated an existing ASUS popup.");
+            if (!send("Turbo", true)) throw new Exception("Could not refresh the previous Home label.");
+            Application.DoEvents();
+            if (popup.Requests != 2 || popup.Code != 0xC900AE)
+                throw new Exception("A rapid Turbo selection was delayed or lost.");
+            ShowWindow(window, 0);
             update(window, false);
             ExpectRegion(window, 1, "The idle window needs an empty region before its first frame.");
             ShowWindow(window, 8);
@@ -88,6 +118,19 @@ public static class ModePopupTest {
             ShowWindow(window, 0);
             Pump(50);
             ExpectRegion(window, 1, "Mask did not return when the indicator closed.");
+            dismiss.Invoke(filter, new object[] { true });
+            ShowWindow(window, 8);
+            ExpectHidden(window);
+            ShowWindow(window, 8);
+            ExpectHidden(window);
+            update(window, true);
+            type.GetMethod("AllowMode", instance).Invoke(filter, null);
+            ShowWindow(window, 8);
+            Pump(250);
+            if (!IsWindowVisible(window)) throw new Exception("A previous hide suppressed the next Home selection.");
+            ExpectRegion(window, 0, "A previous hide kept the next Home selection masked.");
+            ShowWindow(window, 0);
+            Pump(50);
             update(window, true);
             ShowWindow(other.Handle, 8);
             Pump(30);
@@ -131,4 +174,4 @@ public static class ModePopupTest {
 }
 '@
 [ModePopupTest]::Run((Resolve-Path (Join-Path $PSScriptRoot '..\..\AsusMode.exe')).Path)
-Write-Output 'Private desktop first-frame masking, indicator release, expiry, custom regions and cleanup passed.'
+Write-Output 'Immediate Home requests, rapid updates, duplicate prevention, masking, late keys, expiry and cleanup passed on a private desktop.'

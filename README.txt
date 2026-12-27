@@ -39,6 +39,8 @@ Right-click and select Settings to toggle hotkeys, the desktop submenu, and
 startup at sign-in. When the desktop submenu is enabled, choose Automatic,
 Top, or Bottom for its position. The choice is saved even if you hide the
 submenu and is remembered by setup.
+Choose About at the bottom left of Settings to see the installed version
+and open the project on GitHub. Press Escape to return to Settings.
 Under Left-click menu, check the supported modes to show in the tray picker.
 All start checked. The picker grays out unavailable profiles and remembers your
 choices across power changes and restarts. Hiding an item leaves the tray
@@ -55,20 +57,38 @@ If Windows puts the icon in the overflow menu, drag it next to the clock.
 Daily use has no administrator prompt, confirmation dialog or terminal window.
 Errors appear as a brief notification.
 
-WINDOWS NOTIFICATIONS
-In tray Settings, open Windows notifications. Turning off mode notifications
-keeps your popup and filter choices. Errors still appear. Windows can silence
-banners in Do not disturb.
+WINDOWS NOTIFICATIONS AND ASUS MODE POPUPS
+Tray Settings has separate sections for Windows notifications and ASUS mode
+popups. Turning either one off leaves the other independent. Errors still
+appear. Windows can silence banners in Do not disturb.
 - Operating mode changes starts unchecked. Enable it to follow switches
   between Silent, Performance, Turbo, Windows and Manual while the tray
   app is running, including changes made in Armoury Crate or with Fn+F5.
   Startup, repeated selections and posture changes stay silent in Windows.
-- Hide ASUS mode popup is off by default. Enable it under Operating mode
-  changes for Windows notifications alone, including Fn+F5. ACMS hotkeys
-  can stay off. Selecting the active mode again leaves it unchanged.
-- Only when HyperFan OSD is off starts checked. Hide ASUS mode popup
-  overrides this filter and remembers it until you clear Hide ASUS mode
-  popup. Clear the filter to receive notifications alongside ASUS popups.
+- Only when ASUS mode popups are hidden starts checked. Clear it to receive
+  a Windows notification for every confirmed mode change.
+
+Under ASUS mode popups, choose which switches to hide.
+- Hide for all mode changes covers every switch the service reports, including
+  ACMS, Fn+F5, Armoury Crate and automatic profile changes.
+- Hide for the ASUS mode key applies only to Fn+F5. Other mode changes
+  keep their ASUS popups unless Hide for all mode changes is checked.
+  - Only when HyperFan OSD is off starts checked. It hides the Fn+F5 popup
+    only when Armoury Crate reports HyperFan OSD is off. Clear this option
+    to always hide the Fn+F5 popup. The line below the checkbox shows
+    whether HyperFan OSD is on, off or unavailable, even if you clear the
+    checkbox. Click Scenario Profiles on that line to open the page in
+    Armoury Crate, then choose More options > HyperFan OSD. Unchecking
+    Hide for the ASUS mode key hides both lines and deactivates this
+    option without clearing its saved value.
+Hide for all mode changes and Hide for the ASUS mode key start unchecked.
+Hide for all mode changes overrides both other choices and remembers them.
+When ASUS popups are hidden, enable Operating mode changes for Windows
+notifications alone or disable it for silent switches. Keep ACMS running.
+ACMS hotkeys can stay off.
+After an upgrade, the previous Hide ASUS mode popup choice applies even if
+Windows notifications are off. The previous notification filter carries
+over to Only when ASUS mode popups are hidden.
 ACMS saves these choices in HKCU\Software\ASUSModeShortcuts\Tooltips.
 
 MODE SWITCHING AND ARMOURY CRATE UI
@@ -132,27 +152,44 @@ helper does not request another. Otherwise it requests the original popup
 only after the service confirms the selected mode. No imitation popup is used.
 ASUS Optimization / AsusOSD must remain enabled to display it.
 The popup uses its own ASUS resources, not images in this package.
-With Hide ASUS mode popup enabled, the running tray app skips its own popup
-request. It pairs a confirmed mode change with one show event from the
+On Armoury Crate's Home page, the tray app requests the native popup as
+soon as the service confirms each new selection. It reuses a visible ASUS
+indicator and updates its own previous Home label on rapid clicks.
+Clicking the active mode again has no effect. The 150 ms hold below still
+applies while ACMS is actively filtering Fn+F5.
+ACMS checks the foreground app, so automatic changes while Armoury Crate
+is in front can also trigger this behavior.
+When hiding all mode popups, the running tray app skips its own popup request
+and ignores repeat selections of the active mode.
+To hide a popup, ACMS pairs a confirmed mode change with a show event from the
 same-session AsusOSD window (CNewOsd) within 450 ms in either order.
+If Fn+F5 arrives after a Home popup request, ACMS can hide both the request
+and the key's own indicator. A new allowed selection ends that suppression.
 ACMS gives the idle window an empty region before the first frame. A
 matched popup is dismissed while still masked. ACMS reveals an unmatched
 indicator after about 150 ms and restores the mask when the window hides.
 Windows mode notifications do not wait for this timer. A confirmation
 arriving after 150 ms may allow a flash. An unrelated indicator coinciding
 with a mode change can be hidden. ACMS leaves existing custom regions alone.
-Turning off the option or exiting normally removes the mask. If ACMS was
+Exiting normally removes the mask. If ACMS was
 forcibly stopped, relaunch it to recover any mask left on the ASUS window.
 
-With Hide ASUS mode popup unchecked, the saved HyperFan filter applies.
 In Armoury Crate 6.7.8, Assistant > Scenario Profiles > More options > HyperFan
-OSD controls popups for changes made by scenario profiles. For conditional
-Windows notifications, ACMS reads isShowOperatingModeOSD in the app's
-LocalState\ScenarioProfile\Config\CacheConfig.json. Only an explicit false
-enables a conditional notification and skips ACMS's extra ASUS popup request
-for that change. ASUS can still display a popup on its own. A missing or
-unreadable setting keeps the usual ASUS popup behavior. ACMS never changes
-Armoury Crate's preference.
+OSD controls popups for scenario profiles. The Settings link launches the
+installed app with the argument "ArmouryCrate e:ScenarioProfilePage".
+If another version opens Home, use the path above.
+
+ACMS reads the shared isShowOperatingModeOSD value from the app's
+LocalState\ScenarioProfile\Config\CacheConfig.json file for all scenario
+profiles. The link opens the page without selecting or applying a profile.
+Only when HyperFan OSD is off requires an explicit false. A missing or
+unreadable setting leaves the other popup rules in effect. ACMS never
+changes Armoury Crate's preference.
+
+Fn+F5 filtering uses AsusAtkWmiEvent 174 in root\wmi. The key event and a
+confirmed switch must match within 450 ms. Models without that ASUS event
+can still use Hide for all mode changes. It uses service state directly
+and requires no key event.
 
 The helper executable, setup dialog, and Armoury Crate Modes submenu use the
 project's original app icon in icons\App.ico.
@@ -221,7 +258,7 @@ helper registers Ctrl+Alt+Shift+S/P/T/W/M directly with Windows when enabled. De
 menu entries use --request to signal its per-user, per-session request slot.
 The current user and SYSTEM can submit a fixed profile index. During a switch,
 the newest pending request replaces older pending requests. The background
-worker calls Armoury Crate's service and displays its original OSD. Error
+worker calls Armoury Crate's service and requests the OSD when enabled. Error
 popups run independently so the worker can take the next request immediately.
 Three on-demand scheduled mode tasks remain as a recovery path if the resident
 helper is absent. They have no automatic triggers and are not used for normal

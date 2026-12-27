@@ -79,17 +79,18 @@ foreach ($name in 'SettingsCheckBox', 'SettingsRadioButton') {
                 $choice.DrawToBitmap($image, $choice.ClientRectangle)
                 if ($name -eq 'SettingsRadioButton') { Assert-TrayRadio $image $size $checked $true }
 
-                # Both marks cross the center. The open area above must stay transparent.
-                $center = $image.GetPixel($middle, $middle)
-                if (($center.B -gt 0) -ne $checked -or $image.GetPixel($middle, (2 + [int]($size / 5))).B) {
-                    throw "$name has an incorrect mark or filled background (checked=$checked)."
+                # Sample inside both marks, away from the checkmark's antialiased edge.
+                $fill = [Drawing.Color]::Lime.ToArgb()
+                $mark = if ($checked) { $inkColor.ToArgb() } else { $fill }
+                if ($image.GetPixel($middle, ($middle + 1)).ToArgb() -ne $mark -or
+                    $image.GetPixel($middle, (2 + [int]($size / 5))).ToArgb() -ne $fill) {
+                    throw "$name must use the Close button background and text colors (checked=$checked)."
                 }
                 $edges = @($image.GetPixel(2, $middle), $image.GetPixel($middle, 2),
                     $image.GetPixel(1 + $size, $middle), $image.GetPixel($middle, (1 + $size)))
-                $shades = if ($checked) { $edges + $center } else { $edges }
-                foreach ($pixel in $shades) {
-                    if ($pixel.B -le $pixel.R -or ($pixel.B -gt 150) -ne $dark) {
-                        throw "$name must use the same silver palette for the border and mark (dark=$dark)."
+                foreach ($pixel in $edges) {
+                    if ($pixel.R -ne $pixel.G -or $pixel.G -ne $pixel.B -or ($pixel.B -gt 135) -ne $dark) {
+                        throw "$name must keep its shaded neutral gray border (dark=$dark)."
                     }
                 }
                 if ($edges[1].ToArgb() -eq $edges[3].ToArgb() -or $image.GetPixel(1, $middle).B -or
@@ -97,8 +98,10 @@ foreach ($name in 'SettingsCheckBox', 'SettingsRadioButton') {
             }
             $choice.Enabled = $false
             $choice.DrawToBitmap($image, $choice.ClientRectangle)
-            if ($image.GetPixel(2, $middle).ToArgb() -ne [Drawing.Color]::Gray.ToArgb()) {
-                throw "Disabled $name must keep its muted outline."
+            $disabledMark = if ($checked) { [Drawing.Color]::Gray } else { [Drawing.Color]::Black }
+            if ($image.GetPixel(2, $middle).ToArgb() -ne [Drawing.Color]::Gray.ToArgb() -or
+                $image.GetPixel($middle, ($middle + 1)).ToArgb() -ne $disabledMark.ToArgb()) {
+                throw "Disabled $name must keep its muted outline and mark."
             }
             if ($name -eq 'SettingsRadioButton') { Assert-TrayRadio $image $size $checked $false }
             $choice.Enabled = $true
@@ -115,7 +118,7 @@ foreach ($name in 'SettingsCheckBox', 'SettingsRadioButton') {
         if ($image.GetPixel(0, [int]($image.Height / 2)).G) { throw 'Settings hover remained after mouse leave.' }
     } finally { $image.Dispose(); $choice.Dispose() }
 }
-Write-Output 'Faceted checkboxes and radios passed in both themes. Left-click radios match Settings pixel for pixel.'
+Write-Output 'Close gray checkboxes and radios passed in both themes. Left-click radios match Settings pixel for pixel.'
 
 # Construct the real dialog without showing it or registering hotkeys.
 $trayType = $app.GetType('ModeTray', $true)
@@ -188,6 +191,55 @@ try {
     }
     if (!$added) { throw 'Missing lower-right Settings overlay.' }
     Write-Output 'Settings has a separate icon with the original silhouette and a lower-right overlay.'
+
+    $rows = $form.Controls[0]
+    $footer = $rows.Controls[$rows.Controls.Count - 1]
+    $about = $footer.GetControlFromPosition(0, 0)
+    $close = $footer.GetControlFromPosition(1, 0)
+    if ($footer.Controls.Count -ne 2 -or $about -isnot [Windows.Forms.Button] -or
+        $close -isnot [Windows.Forms.Button] -or ($about.Text -replace '&') -cne 'About' -or
+        ($close.Text -replace '&') -cne 'Close' -or $about.Anchor -ne 'Left' -or $close.Anchor -ne 'Right') {
+        throw 'Expected About on the left and Close on the right of the Settings footer.'
+    }
+    if ($about.FlatStyle -eq 'Flat') {
+        # Opening the dialog leaves About as the default button without focus.
+        $image = [Drawing.Bitmap]::new($about.Width, $about.Height)
+        try {
+            $about.NotifyDefault($true)
+            $about.DrawToBitmap($image, $about.ClientRectangle)
+            if ($image.GetPixel(0, [int]($about.Height / 2)).ToArgb() -ne $about.BackColor.ToArgb()) {
+                throw 'About gained a rectangular outline while the dialog was open.'
+            }
+        } finally { $about.NotifyDefault($false); $image.Dispose() }
+    }
+    $dialog = $form.GetType().GetMethod('CreateAboutDialog', $instance).Invoke($form, @())
+    try {
+        $content = $dialog.Controls[0].Controls
+        $logo = $dialog.Controls[0].GetControlFromPosition(0, 0)
+        $title = $dialog.Controls[0].GetControlFromPosition(1, 0)
+        $number = $dialog.Controls[0].GetControlFromPosition(1, 1)
+        $link = $content | Where-Object { $_ -is [Windows.Forms.LinkLabel] }
+        $version = (Get-Item -LiteralPath $app.Location).VersionInfo.ProductVersion
+        if ($logo -isnot [Windows.Forms.PictureBox] -or !$logo.Image -or $logo.TabStop -or
+            $logo.Width -ne $logo.Height -or $logo.Width -lt 32 -or $dialog.Controls[0].GetRowSpan($logo) -ne 2 -or
+            $logo.Right -ge $title.Left -or $title.Left -ne $number.Left -or
+            [Math]::Abs($logo.Top + $logo.Bottom - $title.Top - $number.Bottom) -gt 2) {
+            throw 'Expected the app icon centered to the left of both About text rows.'
+        }
+        if ($dialog.ClientSize.Width -lt $dialog.Controls[0].PreferredSize.Width) {
+            throw 'About must fit the full application name and Close button.'
+        }
+        if ($dialog.Text -cne 'About ACMS' -or $dialog.StartPosition -ne 'CenterParent' -or
+            $title.Text -cne 'Armoury Crate Mode Switcher' -or $number.Text -cne "Version $version" -or
+            ($dialog.CancelButton.Text -replace '&') -cne 'Close' -or $dialog.CancelButton.DialogResult -ne 'Cancel') {
+            throw "Expected the ACMS name, version $version and an Escape-enabled Close button in About."
+        }
+        if (($link.Text -replace '&') -cne "GitHub $([char]0x2197)" -or !$link.TabStop -or
+            $link.AccessibleName -cne 'ACMS on GitHub' -or $link.Links.Count -ne 1) {
+            throw 'Expected a keyboard-accessible GitHub link with the external link arrow.'
+        }
+        Write-Output "Settings footer and About dialog passed for version $version."
+    } finally { $dialog.Dispose() }
 } finally {
     if ($badged) { $badged.Dispose() }
     if ($original) { $original.Dispose() }

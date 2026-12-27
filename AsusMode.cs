@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.IO.MemoryMappedFiles;
+using System.Management;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -95,14 +96,12 @@ internal static class Program {
         long started = Stopwatch.GetTimestamp();
         if (mode == Mode.Turbo && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline)
             throw new InvalidOperationException("Connect AC power for Turbo mode");
-        bool changed;
-        bool hidePopup = tooltips != null && tooltips.HideAsusPopup;
-        bool servicePopup = ArmouryService.Select(mode, hidePopup, out changed);
+        bool hidePopup = (tooltips ?? SwitchTooltips.Load()).HideAsusPopup;
+        bool servicePopup = ArmouryService.Select(mode, hidePopup);
         long confirmed = Stopwatch.GetTimestamp();
-        bool skipPopup = hidePopup || (changed && !servicePopup && tooltips != null && tooltips.PreferWindows);
-        bool nativeShown = !skipPopup && (servicePopup || NativeAsusOsd.Show(mode));
+        bool nativeShown = !hidePopup && (servicePopup || NativeAsusOsd.Show(mode));
         long feedback = Stopwatch.GetTimestamp();
-        string popupStatus = hidePopup ? "skipped (Hide ASUS mode popup)" : skipPopup ? "skipped (Windows notification)" :
+        string popupStatus = hidePopup ? "skipped (mode popup hidden)" :
             nativeShown ? "observed" : "unavailable";
         Log("Armoury Crate service confirmed " + mode.Name + "; ASUS native OSD " + popupStatus
             + "; DispatchMs=" + Milliseconds(received, started) + "; ConfirmMs=" + Milliseconds(started, confirmed)
@@ -498,6 +497,9 @@ internal sealed class ModeWatcher : ApplicationContext {
     readonly ModeHotkeys hotkeys;
     readonly int pid;
     ModeTray tray;
+    volatile Mode applying;
+    ManagementEventWatcher fnF5;
+    FileSystemWatcher hyperFan;
     string lastHotkeyStatus;
     ModeToast errorToast;
     bool serviceAvailable;
@@ -514,6 +516,7 @@ internal sealed class ModeWatcher : ApplicationContext {
             hotkeys.EnabledChanged += UpdateStatus;
             registryWatch = new RegistryModeWatch(ArmouryService.OpenModeKey, delegate { Post(OnRegistryChange); });
             themeWatch = new RegistryModeWatch(TrayColors.OpenThemeKey, delegate { Post(OnThemeChange); });
+            WatchHyperFan();
             stopWait = ThreadPool.RegisterWaitForSingleObject(stop, delegate { Post(ExitThread); }, null, Timeout.Infinite, true);
             worker = new Thread(RunRequests) { IsBackground = true, Name = "ASUS mode requests" };
             worker.SetApartmentState(ApartmentState.STA);
@@ -540,8 +543,11 @@ internal sealed class ModeWatcher : ApplicationContext {
             try {
                 long received;
                 int mode = requests.Take(out received);
-                if (!disposed && mode >= 0 && mode < Mode.Shortcuts.Length)
-                    Program.ApplyMode(Mode.Shortcuts[mode], received, tray == null ? null : tray.Tooltips);
+                if (!disposed && mode >= 0 && mode < Mode.Shortcuts.Length) {
+                    applying = Mode.Shortcuts[mode];
+                    try { Program.ApplyMode(applying, received, tray == null ? null : tray.Tooltips); }
+                    finally { applying = null; }
+                }
             } catch (Exception error) {
                 Program.Log(error.ToString());
                 Post(delegate {
@@ -583,9 +589,52 @@ internal sealed class ModeWatcher : ApplicationContext {
 
     void RefreshTray() {
         try {
-            if (tray == null) tray = new ModeTray(requests.Request, delegate { Post(ExitThread); }, hotkeys);
-            tray.Update(serviceAvailable);
+            if (tray == null) {
+                tray = new ModeTray(requests.Request, delegate { Post(ExitThread); }, hotkeys);
+                tray.WatchFnF5 += WatchFnF5;
+            }
+            tray.Update(serviceAvailable, applying);
         } catch (Exception error) { Program.Log(error.ToString(), "watcher-error.txt"); }
+    }
+
+    void WatchHyperFan() {
+        // Arm the idle mask when the setting changes, before the next key or mode event.
+        string path = SwitchTooltips.ConfigPath;
+        if (!Directory.Exists(Path.GetDirectoryName(path))) return;
+        try {
+            hyperFan = new FileSystemWatcher(Path.GetDirectoryName(path), Path.GetFileName(path));
+            FileSystemEventHandler refresh = delegate { Post(RefreshTray); };
+            hyperFan.Changed += refresh;
+            hyperFan.Created += refresh;
+            hyperFan.Deleted += refresh;
+            hyperFan.Renamed += delegate { Post(RefreshTray); };
+            hyperFan.EnableRaisingEvents = true;
+        } catch (Exception error) {
+            // Mode updates and the health timer also read this optional setting.
+            Program.Log("Could not watch HyperFan OSD. " + error, "watcher-error.txt");
+        }
+    }
+
+    void WatchFnF5(bool enabled) {
+        if (!enabled) {
+            if (fnF5 != null) fnF5.Dispose();
+            fnF5 = null;
+            return;
+        }
+        if (fnF5 != null) return;
+        try {
+            // ASUS reports the throttle key separately from its mode confirmation.
+            var listener = new ManagementEventWatcher(@"root\wmi", "SELECT * FROM AsusAtkWmiEvent WHERE EventID = 174");
+            fnF5 = listener;
+            listener.EventArrived += delegate(object sender, EventArrivedEventArgs args) {
+                DateTime pressed = DateTime.FromFileTimeUtc(Convert.ToInt64(args.NewEvent["TIME_CREATED"]));
+                Post(delegate { if (listener == fnF5) tray.OnFnF5(pressed); });
+            };
+            listener.Start();
+        } catch (Exception error) {
+            WatchFnF5(false);
+            Program.Log("Could not listen for ASUS Fn+F5. " + error, "watcher-error.txt");
+        }
     }
 
     internal static void Stop() {
@@ -600,6 +649,8 @@ internal sealed class ModeWatcher : ApplicationContext {
             retryTimer.Dispose();
             if (registryWatch != null) registryWatch.Dispose();
             if (themeWatch != null) themeWatch.Dispose();
+            if (hyperFan != null) hyperFan.Dispose();
+            WatchFnF5(false);
             if (tray != null) tray.Dispose();
             if (errorToast != null) errorToast.Dispose();
             if (hotkeys != null) hotkeys.Dispose();
@@ -618,21 +669,38 @@ internal sealed class ModeWatcher : ApplicationContext {
 internal enum TooltipOption {
     // Earlier versions required both the master switch and mode notifications.
     ModeChanges = 1 | 4,
-    OnlyIfOsdOff = 8,
-    HideAsusPopup = 16
+    OnlyIfHidden = 8,
+    HideAsusPopup = 16,
+    HideFnF5Popup = 32,
+    // Store the opt-out so existing installations keep following HyperFan.
+    IgnoreHyperFan = 128
+}
+
+[Flags]
+internal enum ModeFeedback {
+    None = 0, HidePopup = 1, Notify = 2, CheckPopup = 4
 }
 
 internal sealed class SwitchTooltips {
     const string Preference = "Tooltips";
-    const TooltipOption Supported = TooltipOption.ModeChanges | TooltipOption.OnlyIfOsdOff | TooltipOption.HideAsusPopup;
+    const TooltipOption Supported = TooltipOption.ModeChanges | TooltipOption.OnlyIfHidden |
+        TooltipOption.HideAsusPopup | TooltipOption.HideFnF5Popup | TooltipOption.IgnoreHyperFan;
+    internal static readonly string ConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        @"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState\ScenarioProfile\Config\CacheConfig.json");
     readonly string config;
     volatile TooltipOption options;
     Mode lastMode;
+    DateTime keyTime, changeTime;
+
+    internal static SwitchTooltips Load() {
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(Program.StateKey))
+            return new SwitchTooltips(key, ConfigPath);
+    }
 
     internal SwitchTooltips(RegistryKey key, string config) {
         this.config = config;
         int? saved = key == null ? null : key.GetValue(Preference) as int?;
-        options = saved.HasValue ? (TooltipOption)saved.Value & Supported : TooltipOption.OnlyIfOsdOff;
+        options = saved.HasValue ? (TooltipOption)saved.Value & Supported : TooltipOption.OnlyIfHidden;
     }
 
     internal bool Has(TooltipOption option) { return (options & option) == option; }
@@ -641,51 +709,72 @@ internal sealed class SwitchTooltips {
         TooltipOption next = enabled ? options | option : options & ~option;
         key.SetValue(Preference, (int)next, RegistryValueKind.DWord);
         options = next;
+        keyTime = changeTime = default(DateTime);
     }
 
     // Read the current user's scenario preference on demand. A missing or
     // unrecognized value is not evidence that the user turned off HyperFan OSD.
-    bool OsdDisabled() {
+    internal bool? ReadHyperFanOsd() {
         try {
             using (var file = File.Open(config, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
-                if (file.Length > 65536) return false;
+                if (file.Length > 65536) return null;
                 using (var reader = new StreamReader(file)) {
                     var json = new System.Web.Script.Serialization.JavaScriptSerializer();
                     var values = json.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
                     object value;
-                    return values != null && values.TryGetValue("isShowOperatingModeOSD", out value) && Equals(value, false);
+                    return values != null && values.TryGetValue("isShowOperatingModeOSD", out value) ? value as bool? : null;
                 }
             }
-        } catch (IOException) { return false; }
-        catch (UnauthorizedAccessException) { return false; }
-        catch (ArgumentException) { return false; }
-        catch (InvalidOperationException) { return false; }
-        catch (FormatException) { return false; }
+        } catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+        catch (FormatException) { return null; }
     }
 
     internal bool HideAsusPopup {
-        get { return Has(TooltipOption.ModeChanges | TooltipOption.HideAsusPopup); }
+        get { return Has(TooltipOption.HideAsusPopup); }
     }
 
-    internal bool PreferWindows {
-        get {
-            return HideAsusPopup ||
-                (Has(TooltipOption.ModeChanges | TooltipOption.OnlyIfOsdOff) && OsdDisabled());
-        }
+    internal bool HideFnF5Only(bool hyperFanOff) {
+        return !HideAsusPopup && Has(TooltipOption.HideFnF5Popup) &&
+            (hyperFanOff || Has(TooltipOption.IgnoreHyperFan));
     }
 
-    internal string ModeMessage(bool available, Mode current) {
+    internal string Message { get { return "Switched to " + lastMode.Label + " mode."; } }
+
+    internal ModeFeedback OnMode(bool available, Mode current, bool hyperFanOff, DateTime now) {
+        bool fnOnly = HideFnF5Only(hyperFanOff);
+        if (!fnOnly) keyTime = changeTime = default(DateTime);
         // A lock can briefly hide the selected mode during a switch.
         if (!available || current == Mode.Tablet) {
             lastMode = null;
-            return null;
+            keyTime = changeTime = default(DateTime);
+            return ModeFeedback.None;
         }
-        if (current == null) return null;
+        if (current == null) return ModeFeedback.None;
         Mode previous = lastMode;
         lastMode = current;
-        if (previous == null || previous == current || !Has(TooltipOption.ModeChanges)) return null;
-        if (Has(TooltipOption.OnlyIfOsdOff) && !PreferWindows) return null;
-        return "Switched to " + current.Label + " mode.";
+        if (previous == null || previous == current) return ModeFeedback.None;
+        bool hide = HideAsusPopup || (fnOnly && now >= keyTime && (now - keyTime).TotalMilliseconds <= ModePopupFilter.MatchMs);
+        keyTime = default(DateTime);
+        changeTime = fnOnly && !hide ? now : default(DateTime);
+        ModeFeedback result = hide ? ModeFeedback.HidePopup : ModeFeedback.CheckPopup;
+        if (Has(TooltipOption.ModeChanges) && (hide || !Has(TooltipOption.OnlyIfHidden))) result |= ModeFeedback.Notify;
+        return result;
+    }
+
+    internal ModeFeedback OnFnF5(DateTime pressed, DateTime now, bool hyperFanOff) {
+        if (!HideFnF5Only(hyperFanOff) || pressed > now || (now - pressed).TotalMilliseconds > ModePopupFilter.MatchMs)
+            return ModeFeedback.None;
+        // WMI can deliver a key after the registry callback. Only notify if we held back the banner.
+        if (pressed <= changeTime) {
+            changeTime = default(DateTime);
+            return Has(TooltipOption.ModeChanges | TooltipOption.OnlyIfHidden)
+                ? ModeFeedback.HidePopup | ModeFeedback.Notify : ModeFeedback.HidePopup;
+        }
+        keyTime = pressed;
+        return ModeFeedback.None;
     }
 }
 
@@ -698,7 +787,9 @@ internal sealed class ModeTray : IDisposable {
     const int RightButtonDown = 0x0204, RightButtonUp = 0x0205;
     readonly NotifyIcon notification = new NotifyIcon();
     internal readonly SwitchTooltips Tooltips;
+    internal event Action<bool> WatchFnF5;
     readonly ModePopupFilter popupFilter = new ModePopupFilter();
+    bool previousHomePopup;
     readonly ContextMenuStrip modeMenu = CreateMenu();
     readonly ContextMenuStrip actionMenu = CreateMenu();
     readonly NativeWindow menuOwner = new NativeWindow();
@@ -745,6 +836,8 @@ internal sealed class ModeTray : IDisposable {
     static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")]
     static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr LoadImage(IntPtr module, string path, uint type, int width, int height, uint flags);
     [DllImport("user32.dll")]
@@ -756,8 +849,7 @@ internal sealed class ModeTray : IDisposable {
         try {
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(Program.StateKey)) {
                 if (key != null) hiddenModes = key.GetValue("HiddenTrayModes") as int? ?? 0;
-                Tooltips = new SwitchTooltips(key, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    @"Packages\B9ECED6F.ArmouryCrate_qmba6cd70vzyy\LocalState\ScenarioProfile\Config\CacheConfig.json"));
+                Tooltips = new SwitchTooltips(key, SwitchTooltips.ConfigPath);
             }
             menuFont = SystemFonts.MenuFont;
             modeMenu.Font = actionMenu.Font = menuFont;
@@ -899,17 +991,22 @@ internal sealed class ModeTray : IDisposable {
     // Activate the same packaged app as Start, independently of its installed version and location.
     [ComImport, Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IApplicationActivationManager {
-        void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appId, IntPtr arguments, uint options, out uint processId);
+        void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appId,
+            [MarshalAs(UnmanagedType.LPWStr)] string arguments, uint options, out uint processId);
+    }
+
+    internal static void ActivateArmouryCrate(string arguments) {
+        const string appId = "B9ECED6F.ArmouryCrate_qmba6cd70vzyy!App";
+        var manager = (IApplicationActivationManager)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")));
+        uint processId;
+        const uint noErrorUI = 2; // AO_NOERRORUI: the caller reports failures.
+        manager.ActivateApplication(appId, arguments, noErrorUI, out processId);
     }
 
     void LaunchArmouryCrate() {
-        const string appId = "B9ECED6F.ArmouryCrate_qmba6cd70vzyy!App";
         try {
-            var manager = (IApplicationActivationManager)Activator.CreateInstance(
-                Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")));
-            uint processId;
-            const uint noErrorUI = 2; // AO_NOERRORUI: report failures through the tray.
-            manager.ActivateApplication(appId, IntPtr.Zero, noErrorUI, out processId);
+            ActivateArmouryCrate(null);
         } catch (Exception error) {
             Program.Log(error.ToString(), "watcher-error.txt");
             notification.ShowBalloonTip(4000, "Could not launch Armoury Crate",
@@ -1013,18 +1110,33 @@ internal sealed class ModeTray : IDisposable {
             mouseHook = SetWindowsHookEx(LowLevelMouseHook, observeMouse, GetModuleHandle(null), 0);
     }
 
-    internal void Update(bool available) {
+    internal void Update(bool available, Mode applying = null) {
         serviceAvailable = available;
         state = available ? ArmouryService.ReadState() : new ModeState();
-        string message = Tooltips.ModeMessage(available, state.Selected);
-        UpdatePopupFilter(message != null);
+        bool? hyperFanOsd = Tooltips.ReadHyperFanOsd();
+        bool hyperFanOff = hyperFanOsd == false;
+        ModeFeedback feedback = Tooltips.OnMode(available, state.Selected, hyperFanOff, DateTime.UtcNow);
+        // The ACMS request worker handles its own popup, even with Armoury Crate in front.
+        bool checkPopup = (feedback & ModeFeedback.CheckPopup) != 0;
+        bool home = checkPopup && state.Selected != applying && ArmouryService.IsAppWindow(GetForegroundWindow());
+        IntPtr window = UpdatePopupFilter(hyperFanOff, home);
+        if ((feedback & ModeFeedback.HidePopup) != 0) {
+            popupFilter.Dismiss(false);
+            previousHomePopup = false;
+        } else if (checkPopup) {
+            popupFilter.AllowMode();
+            previousHomePopup = home && NativeAsusOsd.Request(window, state.Selected, previousHomePopup);
+        }
         int selected = Array.IndexOf(Mode.All, state.Selected);
         notification.Icon = selected >= 0 ? modeIcons[selected] ?? appIcon : appIcon;
         string status = serviceAvailable ? "No supported mode selected" : "Service unavailable";
         if (selected >= 0) status = state.Selected.Label;
         notification.Text = "ACMS: " + status;
         UpdateModeSelection();
-        if (settings != null && !settings.IsDisposed) settings.UpdateModes(state.Supported);
+        if (settings != null && !settings.IsDisposed) {
+            settings.UpdateModes(state.Supported);
+            settings.UpdateHyperFan(hyperFanOsd);
+        }
 
         // Re-register even if the elevated watcher missed Explorer's restart broadcast.
         IntPtr currentTaskbar = FindWindow("Shell_TrayWnd", null);
@@ -1033,14 +1145,35 @@ internal sealed class ModeTray : IDisposable {
             notification.Visible = currentTaskbar != IntPtr.Zero;
             taskbar = currentTaskbar;
         }
-        if (message != null)
-            notification.ShowBalloonTip(4000, "Armoury Crate Mode Switcher", message, ToolTipIcon.None);
+        Notify(feedback);
     }
 
-    internal void UpdatePopupFilter(bool modeChanged) {
+    internal void OnFnF5(DateTime pressed) {
+        bool hyperFanOff = Tooltips.ReadHyperFanOsd() == false;
+        ModeFeedback feedback = Tooltips.OnFnF5(pressed, DateTime.UtcNow, hyperFanOff);
+        if ((feedback & ModeFeedback.HidePopup) != 0) {
+            // Late key delivery can leave both our request and ASUS's own indicator in flight.
+            popupFilter.Dismiss(previousHomePopup);
+            previousHomePopup = false;
+        }
+        Notify(feedback);
+    }
+
+    void Notify(ModeFeedback feedback) {
+        if ((feedback & ModeFeedback.Notify) != 0)
+            notification.ShowBalloonTip(4000, "Armoury Crate Mode Switcher", Tooltips.Message, ToolTipIcon.None);
+    }
+
+    internal IntPtr UpdatePopupFilter(bool hyperFanOff, bool home = false) {
+        if (Tooltips.HideAsusPopup || state.Selected == null || state.Selected == Mode.Tablet)
+            previousHomePopup = false;
+        bool fnOnly = serviceAvailable && Tooltips.HideFnF5Only(hyperFanOff);
+        if (WatchFnF5 != null) WatchFnF5(fnOnly);
+        bool filter = serviceAvailable && (Tooltips.HideAsusPopup || fnOnly);
         uint pid = 0;
-        IntPtr window = serviceAvailable && Tooltips.HideAsusPopup ? NativeAsusOsd.VerifiedWindow(out pid) : IntPtr.Zero;
-        popupFilter.Update(window, pid, modeChanged);
+        IntPtr window = filter || home ? NativeAsusOsd.VerifiedWindow(out pid) : IntPtr.Zero;
+        popupFilter.Update(filter ? window : IntPtr.Zero, pid);
+        return window;
     }
 
     internal bool IsShown(Mode mode) { return (hiddenModes & mode.Mask) == 0; }
@@ -1134,11 +1267,11 @@ internal sealed class TrayColors {
             InterpolationColors = new ColorBlend {
                 Positions = new[] { 0f, 0.35f, 0.53f, 0.54f, 1f },
                 Colors = Dark ? new[] {
-                    Color.FromArgb(195, 200, 209), Color.FromArgb(248, 250, 255), Color.FromArgb(225, 229, 237),
-                    Color.FromArgb(159, 166, 180), Color.FromArgb(217, 220, 227)
+                    Color.FromArgb(153, 153, 153), Color.FromArgb(202, 202, 202), Color.FromArgb(170, 170, 170),
+                    Color.FromArgb(139, 139, 139), Color.FromArgb(178, 178, 178)
                 } : new[] {
-                    Color.FromArgb(67, 72, 83), Color.FromArgb(117, 123, 135), Color.FromArgb(106, 112, 125),
-                    Color.FromArgb(55, 59, 69), Color.FromArgb(83, 89, 101)
+                    Color.FromArgb(102, 102, 102), Color.FromArgb(133, 133, 133), Color.FromArgb(114, 114, 114),
+                    Color.FromArgb(80, 80, 80), Color.FromArgb(104, 104, 104)
                 }
             }
         };
@@ -1240,8 +1373,8 @@ internal sealed class TrayMenuRenderer : ToolStripSystemRenderer {
         int left = (int)Math.Round(14 * menu.DeviceDpi / 96.0);
         if (item.RightToLeft == RightToLeft.Yes)
             left = item.Width - left - SettingsChoiceAppearance.SizeAtDpi(menu.DeviceDpi);
-        using (Brush ink = colors.ChoiceBrush(item.Enabled, item.Selected))
-            SettingsChoiceAppearance.DrawGlyph(graphics, left, item.Height, menu.DeviceDpi, ink, true, item.Checked);
+        SettingsChoiceAppearance.DrawGlyph(graphics, left, item.Height, menu.DeviceDpi, colors,
+            item.Enabled, radio: true, isChecked: item.Checked, highlighted: item.Selected);
     }
 }
 
@@ -1260,7 +1393,11 @@ internal sealed class SettingsWindow : Form {
     readonly TrayColors colors = new TrayColors();
     readonly TableLayoutPanel rows;
     readonly Label status;
+    readonly LinkLabel hyperFanHint = new LinkLabel {
+        AutoSize = true, AccessibleDescription = "Open Scenario Profiles in Armoury Crate to change HyperFan OSD under More options."
+    };
     readonly ModeTray tray;
+    readonly Icon appIcon;
     readonly TableLayoutPanel modeOptions;
     int supportedModes = -1;
 
@@ -1269,24 +1406,16 @@ internal sealed class SettingsWindow : Form {
 
     internal SettingsWindow(Icon icon, ModeHotkeys hotkeys, ModeTray tray) {
         this.tray = tray;
+        appIcon = icon ?? SystemIcons.Application;
         Text = "Armoury Crate Mode Switcher Settings";
         if (icon != null) {
             Icon settingsIcon = ModeTray.CreateSettingsIcon(icon, colors);
             Icon = settingsIcon ?? icon;
             if (settingsIcon != null) Disposed += delegate { settingsIcon.Dispose(); };
         }
-        Font = SystemFonts.MenuFont;
-        ForeColor = colors.Text;
-        BackColor = colors.Background;
-        AutoScaleDimensions = new SizeF(96, 96);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
-        MaximizeBox = false;
-        MinimizeBox = false;
+        ConfigureDialog(this);
         StartPosition = FormStartPosition.Manual;
         MinimumSize = new Size(SizeFromClientSize(new Size(340, 0)).Width, 0);
-        AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        AutoSize = true;
 
         rows = new TableLayoutPanel {
             AutoSize = true, Dock = DockStyle.Top, ColumnCount = 1,
@@ -1322,37 +1451,81 @@ internal sealed class SettingsWindow : Form {
     }
 
     internal void ShowPrepared() {
-        const uint invalidate = 0x0001, erase = 0x0004, allChildren = 0x0080, updateNow = 0x0100;
         // Keep the window out of view while WinForms lays out and paints its controls.
-        SetWindowAttribute(DwmwaCloak, 1);
+        SetWindowAttribute(this, DwmwaCloak, 1);
         try {
             Show();
-            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, invalidate | erase | allChildren | updateNow);
         } finally {
-            SetWindowAttribute(DwmwaCloak, 0);
+            PaintAndReveal(this);
         }
+    }
+
+    static void PaintAndReveal(Form dialog) {
+        const uint invalidate = 0x0001, erase = 0x0004, allChildren = 0x0080, updateNow = 0x0100;
+        try {
+            RedrawWindow(dialog.Handle, IntPtr.Zero, IntPtr.Zero, invalidate | erase | allChildren | updateNow);
+        } finally {
+            SetWindowAttribute(dialog, DwmwaCloak, 0);
+        }
+    }
+
+    void StyleLink(LinkLabel link) {
+        if (colors.HighContrast) return;
+        link.LinkColor = colors.Accent;
+        link.ActiveLinkColor = colors.Text;
     }
 
     Control CreateFooter() {
         var footer = new TableLayoutPanel {
-            AutoSize = true, ColumnCount = 3,
-            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(TextInset, SectionGap, Inset, 0)
+            AutoSize = true, ColumnCount = 2,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(Inset, SectionGap, Inset, 0)
         };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var version = new Label {
-            Text = "ACMS v" + Application.ProductVersion, AutoSize = true,
-            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0)
+        var about = CreateButton("Abo&ut");
+        about.Anchor = AnchorStyles.Left;
+        about.Click += delegate {
+            using (var dialog = CreateAboutDialog()) dialog.ShowDialog(this);
         };
+        var close = CreateButton("&Close");
+        close.Click += delegate { Close(); };
+        footer.Controls.Add(about, 0, 0);
+        footer.Controls.Add(close, 1, 0);
+        return footer;
+    }
+
+    Form CreateAboutDialog() {
+        var dialog = new Form {
+            Text = "About ACMS", StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false, ShowIcon = false
+        };
+        ConfigureDialog(dialog);
+        // ShowDialog returns only after dismissal, so finish the first paint in Shown.
+        dialog.Load += delegate { SetWindowAttribute(dialog, DwmwaCloak, 1); };
+        dialog.Shown += delegate { PaintAndReveal(dialog); };
+        var content = new TableLayoutPanel {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, MinimumSize = new Size(248, 0),
+            ColumnCount = 2, Padding = new Padding(16), Margin = Padding.Empty
+        };
+        var logo = new PictureBox {
+            Image = appIcon.ToBitmap(), Size = new Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom,
+            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 10, 0), TabStop = false
+        };
+        logo.Disposed += delegate { logo.Image.Dispose(); };
+        content.Controls.Add(logo, 0, 0);
+        content.SetRowSpan(logo, 2);
+        var title = CreateHeading("Armoury Crate Mode Switcher", first: true);
+        title.Margin = Padding.Empty;
+        content.Controls.Add(title, 1, 0);
+        content.Controls.Add(new Label {
+            Text = "Version " + ProductVersion, AutoSize = true, Margin = new Padding(0, 4, 0, 0)
+        }, 1, 1);
         var github = new LinkLabel {
-            Text = "&GitHub", AccessibleName = "ACMS on GitHub", AutoSize = true,
-            Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 12, 0)
+            Text = "&GitHub \u2197", AccessibleName = "ACMS on GitHub", AutoSize = true,
+            Margin = new Padding(0, SectionGap, 0, 0)
         };
-        if (!colors.HighContrast) {
-            github.LinkColor = colors.Accent;
-            github.ActiveLinkColor = colors.Text;
-        }
+        StyleLink(github);
+        var failure = new Label { Text = "Could not open GitHub.", AutoSize = true, Visible = false };
         github.LinkClicked += delegate {
             try {
                 // Let the desktop shell open the browser under the signed-in user's token.
@@ -1362,45 +1535,54 @@ internal sealed class SettingsWindow : Form {
                 int handle;
                 dynamic desktop = shellWindows.FindWindowSW(ref location, ref root, desktopWindow, out handle, needDispatch);
                 desktop.Document.Application.ShellExecute("https://github.com/notuxius/armoury-crate-mode-switcher", "", "", "open", 1);
+                failure.Visible = false;
             } catch (Exception error) {
-                ShowError(error, "Could not open GitHub.");
+                Program.Log(error.ToString(), "watcher-error.txt");
+                failure.Visible = true;
             }
         };
-        footer.Controls.Add(version, 0, 0);
-        footer.Controls.Add(github, 1, 0);
-        footer.Controls.Add(CreateCloseButton(), 2, 0);
-        return footer;
+        content.Controls.Add(github, 0, 2);
+        content.SetColumnSpan(github, 2);
+        content.Controls.Add(failure, 0, 3);
+        content.SetColumnSpan(failure, 2);
+        var close = CreateButton("&Close");
+        close.Margin = new Padding(0, SectionGap, 0, 0);
+        dialog.CancelButton = close;
+        content.Controls.Add(close, 1, 4);
+        dialog.Controls.Add(content);
+        return dialog;
     }
 
-    Button CreateCloseButton() {
-        var close = new Button {
-            Text = "&Close", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+    Button CreateButton(string text) {
+        var button = new Button {
+            Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Anchor = AnchorStyles.Right, MinimumSize = new Size(88, 30),
             Padding = new Padding(12, 2, 12, 2), Margin = Padding.Empty
         };
-        close.Click += delegate { Close(); };
-        if (colors.HighContrast) return close;
+        if (colors.HighContrast) return button;
 
-        close.FlatStyle = FlatStyle.Flat;
-        close.FlatAppearance.BorderSize = 0;
-        close.BackColor = colors.Hover;
-        close.ForeColor = colors.Text;
-        close.FlatAppearance.MouseOverBackColor = colors.ControlHover;
-        close.FlatAppearance.MouseDownBackColor = colors.ControlPressed;
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 0;
+        // WinForms still paints a default-button border when a dialog takes focus.
+        button.FlatAppearance.BorderColor = Color.FromArgb(0, colors.Hover);
+        button.BackColor = colors.Hover;
+        button.ForeColor = colors.Text;
+        button.FlatAppearance.MouseOverBackColor = colors.ControlHover;
+        button.FlatAppearance.MouseDownBackColor = colors.ControlPressed;
         EventHandler updateShape = delegate {
-            int cut = (int)Math.Round(5 * close.DeviceDpi / 96.0);
-            int width = close.Width, height = close.Height;
+            int cut = (int)Math.Round(5 * button.DeviceDpi / 96.0);
+            int width = button.Width, height = button.Height;
             using (var outline = new GraphicsPath()) {
                 outline.AddPolygon(new[] {
                     new Point(0, 0), new Point(width - cut, 0), new Point(width, cut),
                     new Point(width, height), new Point(cut, height), new Point(0, height - cut)
                 });
-                close.Region = new Region(outline);
+                button.Region = new Region(outline);
             }
         };
-        close.SizeChanged += updateShape;
-        updateShape(close, EventArgs.Empty);
-        return close;
+        button.SizeChanged += updateShape;
+        updateShape(button, EventArgs.Empty);
+        return button;
     }
 
     void AddDesktopMenuOptions() {
@@ -1425,11 +1607,11 @@ internal sealed class SettingsWindow : Form {
             new[] { "Auto", "Top", "Bottom" }, saved, value => ModeMenu.DesktopMenuPosition = value);
     }
 
-    CheckBox AddTooltipOption(string label, TooltipOption option, int depth) {
-        CheckBox box = AddOption(label, () => tray.Tooltips.Has(option), value => {
+    CheckBox AddTooltipOption(string label, TooltipOption option, int depth, bool inverted = false) {
+        CheckBox box = AddOption(label, () => tray.Tooltips.Has(option) != inverted, value => {
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(Program.StateKey))
-                tray.Tooltips.Set(key, option, value);
-            tray.UpdatePopupFilter(false);
+                tray.Tooltips.Set(key, option, value != inverted);
+            tray.UpdatePopupFilter(tray.Tooltips.ReadHyperFanOsd() == false);
         });
         box.Margin = new Padding(depth * SettingsChoiceAppearance.LabelOffset, 0, 0, 0);
         return box;
@@ -1438,19 +1620,44 @@ internal sealed class SettingsWindow : Form {
     void AddTooltipOptions() {
         rows.Controls.Add(CreateHeading("Windows notifications"));
         var modes = AddTooltipOption("Operating &mode changes", TooltipOption.ModeChanges, 0);
-        var hide = AddTooltipOption("Hide ASUS mode &popup", TooltipOption.HideAsusPopup, 1);
-        hide.AccessibleDescription = "Use Windows notifications for mode changes, including Fn+F5. Other ASUS indicators wait about 150 ms.";
-        var onlyIfOff = AddTooltipOption("Only when Hyper&Fan OSD is off", TooltipOption.OnlyIfOsdOff, 1);
-        onlyIfOff.AccessibleDescription = "Uses HyperFan OSD in Armoury Crate under Assistant, Scenario Profiles.";
-        EventHandler update = delegate {
-            rows.SuspendLayout();
-            hide.Visible = modes.Checked;
-            onlyIfOff.Visible = modes.Checked && !hide.Checked;
-            rows.ResumeLayout(true);
+        var filter = AddTooltipOption("&Only when ASUS mode popups are hidden", TooltipOption.OnlyIfHidden, 1);
+        filter.Visible = modes.Checked;
+        modes.CheckedChanged += delegate { filter.Visible = modes.Checked; };
+
+        rows.Controls.Add(CreateHeading("ASUS mode popups"));
+        var hide = AddTooltipOption("Hide for a&ll mode changes", TooltipOption.HideAsusPopup, 0);
+        hide.AccessibleDescription = "Includes Fn+F5, Armoury Crate, ACMS and automatic mode changes.";
+        var modeKey = AddTooltipOption("Hide &for the ASUS mode key", TooltipOption.HideFnF5Popup, 0);
+        modeKey.AccessibleDescription = "Hide the ASUS mode popup when the ASUS Fn+F5 key changes modes.";
+        var hyperFan = AddTooltipOption("Only when H&yperFan OSD is off", TooltipOption.IgnoreHyperFan, 1, inverted: true);
+        hyperFan.AccessibleDescription = "Hide the Fn+F5 popup only when HyperFan OSD is off. Other mode changes are unaffected.";
+        modeKey.Enabled = hyperFan.Enabled = !hide.Checked;
+        hide.CheckedChanged += delegate { modeKey.Enabled = hyperFan.Enabled = !hide.Checked; };
+        hyperFan.Visible = hyperFanHint.Visible = modeKey.Checked;
+        modeKey.CheckedChanged += delegate { hyperFan.Visible = hyperFanHint.Visible = modeKey.Checked; };
+        hyperFanHint.Margin = Padding.Add(HintMargin, hyperFan.Margin);
+        StyleLink(hyperFanHint);
+        hyperFanHint.LinkClicked += delegate {
+            try {
+                ModeTray.ActivateArmouryCrate("ArmouryCrate e:ScenarioProfilePage");
+                status.Visible = false;
+            } catch (Exception error) {
+                ShowError(error, "Could not open Scenario Profiles in Armoury Crate.");
+            }
         };
-        modes.CheckedChanged += update;
-        hide.CheckedChanged += update;
-        update(null, EventArgs.Empty);
+        rows.Controls.Add(hyperFanHint);
+        UpdateHyperFan(tray.Tooltips.ReadHyperFanOsd());
+    }
+
+    internal void UpdateHyperFan(bool? enabled) {
+        const string link = "Scenario Profiles \u2197";
+        string state = enabled.HasValue ? (enabled.Value ? "on" : "off") : "unavailable";
+        string prefix = "HyperFan OSD is " + state + " \u00b7 ";
+        string text = prefix + link;
+        if (hyperFanHint.Text == text) return;
+        hyperFanHint.Text = text;
+        // Move the existing link to preserve keyboard focus when the status changes.
+        hyperFanHint.Links[0].Start = prefix.Length;
     }
 
     void AddRadioOptions(FlowLayoutPanel panel, string[] labels, string[] values, string saved, Action<string> save) {
@@ -1531,14 +1738,28 @@ internal sealed class SettingsWindow : Form {
         status.Visible = true;
     }
 
+    void ConfigureDialog(Form dialog) {
+        dialog.Font = SystemFonts.MenuFont;
+        dialog.ForeColor = colors.Text;
+        dialog.BackColor = colors.Background;
+        dialog.AutoScaleDimensions = new SizeF(96, 96);
+        dialog.AutoScaleMode = AutoScaleMode.Dpi;
+        dialog.FormBorderStyle = FormBorderStyle.FixedDialog;
+        dialog.MaximizeBox = false;
+        dialog.MinimizeBox = false;
+        dialog.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        dialog.AutoSize = true;
+        if (colors.HighContrast) return;
+        dialog.Load += delegate {
+            SetWindowAttribute(dialog, 20, colors.Dark ? 1 : 0); // DWMWA_USE_IMMERSIVE_DARK_MODE
+            SetWindowAttribute(dialog, 34, ColorTranslator.ToWin32(colors.Border));
+            SetWindowAttribute(dialog, 35, ColorTranslator.ToWin32(colors.Background));
+            SetWindowAttribute(dialog, 36, ColorTranslator.ToWin32(colors.Text));
+        };
+    }
+
     protected override void OnLoad(EventArgs e) {
         base.OnLoad(e);
-        if (!colors.HighContrast) {
-            SetWindowAttribute(20, colors.Dark ? 1 : 0); // DWMWA_USE_IMMERSIVE_DARK_MODE
-            SetWindowAttribute(34, ColorTranslator.ToWin32(colors.Border));
-            SetWindowAttribute(35, ColorTranslator.ToWin32(colors.Background));
-            SetWindowAttribute(36, ColorTranslator.ToWin32(colors.Text));
-        }
         Point cursor = Cursor.Position;
         Rectangle area = Screen.FromPoint(cursor).WorkingArea;
         AutoScroll = true;
@@ -1552,8 +1773,8 @@ internal sealed class SettingsWindow : Form {
         };
     }
 
-    void SetWindowAttribute(int attribute, int value) {
-        DesktopWindowManager.DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int));
+    static void SetWindowAttribute(Form dialog, int attribute, int value) {
+        DesktopWindowManager.DwmSetWindowAttribute(dialog.Handle, attribute, ref value, sizeof(int));
     }
 
     protected override bool ProcessDialogKey(Keys keyData) {
@@ -1644,8 +1865,7 @@ internal sealed class SettingsChoiceAppearance {
         using (var brush = new SolidBrush(button.BackColor)) graphics.FillRectangle(brush, button.ClientRectangle);
         if (highlight) DrawHover(graphics, button.ClientRectangle, button.DeviceDpi, colors.Hover);
 
-        using (Brush ink = colors.ChoiceBrush(button.Enabled))
-            DrawGlyph(graphics, button.Padding.Left, button.Height, button.DeviceDpi, ink, radio, isChecked);
+        DrawGlyph(graphics, button.Padding.Left, button.Height, button.DeviceDpi, colors, button.Enabled, radio, isChecked);
 
         int left = button.Padding.Left + GlyphSize + ScalePixel(LabelGap);
         var label = Rectangle.FromLTRB(left, 0, button.Width - button.Padding.Right, button.Height);
@@ -1674,7 +1894,8 @@ internal sealed class SettingsChoiceAppearance {
         }
     }
 
-    internal static void DrawGlyph(Graphics graphics, int left, int height, int dpi, Brush ink, bool radio, bool isChecked) {
+    internal static void DrawGlyph(Graphics graphics, int left, int height, int dpi, TrayColors colors,
+        bool enabled, bool radio, bool isChecked, bool highlighted = false) {
         int size = SizeAtDpi(dpi);
         float scale = size / (float)ChoiceSize;
         GraphicsState state = graphics.Save();
@@ -1683,9 +1904,12 @@ internal sealed class SettingsChoiceAppearance {
             graphics.PixelOffsetMode = PixelOffsetMode.Half;
             graphics.TranslateTransform(left, (height - size) / 2);
             graphics.ScaleTransform(scale, scale);
+            using (Brush ink = colors.ChoiceBrush(enabled, highlighted))
+            using (var face = enabled && !colors.HighContrast ? new SolidBrush(colors.Hover) : null)
             using (var path = new GraphicsPath(FillMode.Alternate)) {
-                // Leave the center transparent so the row highlight shows through.
+                // Match the Close button's face and text while keeping the faceted outline.
                 AddContour(path, radio, 0, radio ? 4.7f : 4f);
+                if (face != null) graphics.FillPath(face, path);
                 AddContour(path, radio, 1.55f, radio ? 5.35f : 4.65f);
                 graphics.FillPath(ink, path);
                 if (!isChecked) return;
@@ -1699,7 +1923,8 @@ internal sealed class SettingsChoiceAppearance {
                         new PointF(12.7f, 3.9f), new PointF(12.7f, 6.8f), new PointF(6.8f, 12.3f)
                     });
                 }
-                graphics.FillPath(ink, path);
+                if (face != null) face.Color = colors.Text;
+                graphics.FillPath(face ?? ink, path);
             }
         } finally { graphics.Restore(state); }
     }
@@ -1788,9 +2013,24 @@ internal static class ArmouryService {
         return false;
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessage(string name);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wp, IntPtr lp, uint flags, uint timeout, out UIntPtr result);
+    internal static bool IsAppWindow(IntPtr window) {
+        if (window == IntPtr.Zero) return false;
+        // ApplicationFrameHost owns the outer frame of the packaged app.
+        IntPtr child = FindWindowEx(window, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+        uint pid;
+        if (GetWindowThreadProcessId(child == IntPtr.Zero ? window : child, out pid) == 0) return false;
+        try {
+            using (Process owner = Process.GetProcessById((int)pid))
+                return String.Equals(owner.ProcessName, "ArmouryCrate", StringComparison.OrdinalIgnoreCase);
+        } catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
     static IntPtr Endpoint() {
         IntPtr window = FindWindow("UserSessionManagerEventClass", "User Session Helper Window");
         if (window == IntPtr.Zero) throw new InvalidOperationException("Start the Armoury Crate service to change mode");
@@ -1845,7 +2085,7 @@ internal static class ArmouryService {
         return new ModeState(display, enabled, Value(key, "SelectedMode"), locked, supportsTablet, supportsTablet && pad);
     }
 
-    internal static bool Select(Mode mode, bool hidePopup, out bool changed) {
+    internal static bool Select(Mode mode, bool hidePopup) {
         using (var gate = new System.Threading.Mutex(false, @"Local\ASUSArmouryModeRequest")) {
             bool owned = false;
             try {
@@ -1857,9 +2097,8 @@ internal static class ArmouryService {
                     if (Value(key, "IsLocked") != 0) throw new InvalidOperationException("Armoury Crate is busy changing profiles");
                     ModeState state = ReadState(key);
                     if ((state.Enabled & mode.Mask) == 0) throw new InvalidOperationException("This mode is currently unavailable in Armoury Crate");
-                    changed = state.Selected != mode;
                     // A repeat produces no mode change for the notification watcher to match.
-                    if (hidePopup && !changed) return false;
+                    if (hidePopup && state.Selected == mode) return false;
                 }
                 uint message = RegisterWindowMessage("Operating Mode Notification from External Program");
                 UIntPtr result;
@@ -1884,7 +2123,7 @@ internal static class ArmouryService {
 internal sealed class ModePopupFilter : IDisposable {
     const uint ObjectShow = 0x8002, ObjectHide = 0x8003;
     const int HoldMs = 150;
-    const int MatchMs = 450;
+    internal const int MatchMs = 450;
     const string MaskProperty = "ACMS.ModePopup.EmptyRegion";
     delegate void WinEventProc(IntPtr hook, uint kind, IntPtr window, int obj, int child, uint thread, int time);
     [DllImport("user32.dll")]
@@ -1913,6 +2152,7 @@ internal sealed class ModePopupFilter : IDisposable {
     readonly Stopwatch sinceChange = new Stopwatch();
     readonly Stopwatch sinceShow = new Stopwatch();
     IntPtr hook, window;
+    bool extraPopup;
 
     internal ModePopupFilter() {
         onVisibility = OnVisibility;
@@ -1952,7 +2192,7 @@ internal sealed class ModePopupFilter : IDisposable {
         RemoveProp(target, MaskProperty);
     }
 
-    internal void Update(IntPtr target, uint pid, bool modeChanged) {
+    internal void Update(IntPtr target, uint pid) {
         if (window != target) {
             Detach();
             if (target == IntPtr.Zero || pid == 0) return;
@@ -1967,10 +2207,17 @@ internal sealed class ModePopupFilter : IDisposable {
             if (NativeAsusOsd.IsWindowVisible(window)) Unmask(window);
             else Mask();
         }
-        if (modeChanged && window != IntPtr.Zero) {
-            sinceChange.Restart();
-            HideIfMatched();
-        }
+    }
+
+    internal void AllowMode() {
+        sinceChange.Reset();
+    }
+
+    internal void Dismiss(bool includeHomeRequest) {
+        if (window == IntPtr.Zero) return;
+        extraPopup = includeHomeRequest;
+        sinceChange.Restart();
+        HideIfMatched();
     }
 
     void OnVisibility(IntPtr source, uint kind, IntPtr target, int obj, int child, uint thread, int time) {
@@ -1991,7 +2238,8 @@ internal sealed class ModePopupFilter : IDisposable {
             !sinceShow.IsRunning || sinceShow.ElapsedMilliseconds > MatchMs) return;
         sinceShow.Reset();
         if (!NativeAsusOsd.IsWindowVisible(window)) return;
-        sinceChange.Reset();
+        if (extraPopup) extraPopup = false;
+        else sinceChange.Reset();
         reveal.Stop();
         if (!ShowWindowAsync(window, 0)) // SW_HIDE, without changing future popup settings.
             Program.Log("Could not dismiss the ASUS popup.", "watcher-error.txt");
@@ -2015,6 +2263,7 @@ internal sealed class ModePopupFilter : IDisposable {
 // Display-only message verified against this laptop's installed ASUS OSD.
 // ASUS owns the window, rendering, icons, placement and dismissal animation.
 internal static class NativeAsusOsd {
+    const uint DisplayMode = 0x5F7;
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr FindWindow(string className, string windowName);
     [DllImport("user32.dll")]
@@ -2023,6 +2272,8 @@ internal static class NativeAsusOsd {
     internal static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll", SetLastError = true)]
     static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll")]
+    static extern bool PostMessage(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam);
 
     internal static bool Visible() {
         IntPtr window = FindWindow("CNewOsd", null);
@@ -2045,18 +2296,22 @@ internal static class NativeAsusOsd {
         return IntPtr.Zero;
     }
 
+    // The ASUS 200-series artwork uses 207 for Performance. 200 would show Balanced.
+    static UIntPtr DisplayCode(Mode mode) { return new UIntPtr((mode.OsdId << 16) | 0xAEu); }
+
+    // The tray thread must stay responsive to later confirmations and key events.
+    internal static bool Request(IntPtr window, Mode mode, bool replace) {
+        if (window == IntPtr.Zero || mode.OsdId == 0 || (!replace && IsWindowVisible(window))) return false;
+        return PostMessage(window, DisplayMode, DisplayCode(mode), IntPtr.Zero);
+    }
+
     internal static bool Show(Mode mode) {
         try {
             uint pid;
             IntPtr window = VerifiedWindow(out pid);
-            if (window == IntPtr.Zero) return false;
-            // Armoury Crate uses the 200-series THROTTLEGEAR_*6 artwork.
-            // 207 selects "Performance"; 200 would show "Balanced".
-            // These are display-only IDs, not the driver's 2/0/1 mode values.
-            uint value = mode.OsdId;
-            if (value == 0) return false;
+            if (window == IntPtr.Zero || mode.OsdId == 0) return false;
             UIntPtr result;
-            if (SendMessageTimeout(window, 0x5F7, new UIntPtr((value << 16) | 0xAEu), IntPtr.Zero,
+            if (SendMessageTimeout(window, DisplayMode, DisplayCode(mode), IntPtr.Zero,
                 0x0002, 1500, out result) == IntPtr.Zero || result.ToUInt64() != 1) return false;
             // The ASUS window starts drawing on its next 41 ms animation tick.
             var draw = Stopwatch.StartNew();
