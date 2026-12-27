@@ -6,7 +6,8 @@ if errorlevel 1 (
 ) else (
     echo Use the tray or any mode switch options you enabled.
     echo If you enabled the desktop submenu, select Show more options on Windows 11 if needed.
-    echo Silent: Ctrl+Alt+S    Performance: Ctrl+Alt+P    Turbo: Ctrl+Alt+T
+    echo Silent: Ctrl+Alt+Shift+S    Performance: Ctrl+Alt+Shift+P    Turbo: Ctrl+Alt+Shift+T
+    echo Windows: Ctrl+Alt+Shift+W   Manual: Ctrl+Alt+Shift+M
     echo Each change shows a brief mode indicator. No admin or confirmation prompts.
 )
 pause

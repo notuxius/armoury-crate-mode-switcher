@@ -52,6 +52,7 @@ FinishedLabelNoIcons=When the mode switcher is running, left-click its tray icon
 Source: "Setup.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "AsusMode.exe"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerMenu.ps1"; DestDir: "{tmp}"; Flags: dontcopy
+Source: "InstallerShortcuts.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerIcons.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerRollback.ps1"; DestDir: "{tmp}"; Flags: dontcopy
 Source: "InstallerRadio.ps1"; DestDir: "{tmp}"; Flags: dontcopy
@@ -63,6 +64,7 @@ Source: "icons\Fallback\Windows.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: do
 Source: "icons\Fallback\Manual.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "icons\Fallback\Tablet.ico"; DestDir: "{tmp}\icons\Fallback"; Flags: dontcopy
 Source: "Uninstall.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "InstallerShortcuts.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "InstallerRadio.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -76,7 +78,6 @@ const
   StartAppOption = 1;
   DesktopShortcutOption = 0;
   StartMenuShortcutsOption = 1;
-  ArmouryCrateIconsOption = 2;
   StagePrefix = 'STAGE ';
 var
   AsusSoftwarePage: TWizardPage;
@@ -157,13 +158,6 @@ begin
   end;
 end;
 
-function HasArmouryCrateIcons: Boolean;
-begin
-  Result := RegKeyExists(HKLM64, 'SYSTEM\CurrentControlSet\Services\ArmouryCrateService') and
-    FileExists(ExpandConstant('{commonpf64}\ASUS\Armoury Crate Service\ArmouryCrate.UserSessionHelper.exe')) and
-    FileExists(ExpandConstant('{commonappdata}\ASUS\ASUS System Control Interface\AsusOptimization\ASUS Keyboard Hotkeys\ATKOSD2Help.dll'));
-end;
-
 procedure OpenSetupLink(Sender: TObject; const Link: String; LinkType: TSysLinkType);
 var
   ErrorCode: Integer;
@@ -178,7 +172,6 @@ var
   HeaderInset: Integer;
   WelcomeText: TNewLinkLabel;
   AsusSoftwareText: TNewLinkLabel;
-  IconNotice: TNewStaticText;
 begin
   HeaderInset := ScaleX(12);
   WizardForm.WizardSmallBitmapImage.Left := WizardForm.WizardSmallBitmapImage.Left - HeaderInset;
@@ -199,7 +192,7 @@ begin
   WelcomeText.AdjustHeight;
   WizardForm.WelcomeLabel2.Visible := False;
 
-  AsusSoftwarePage := CreateCustomPage(wpWelcome, 'ASUS software and artwork',
+  AsusSoftwarePage := CreateCustomPage(wpWelcome, 'ASUS software and trademarks',
     'Review the terms supplied with your ASUS software.');
   AsusSoftwareText := TNewLinkLabel.Create(AsusSoftwarePage);
   AsusSoftwareText.Parent := AsusSoftwarePage.Surface;
@@ -207,8 +200,8 @@ begin
   AsusSoftwareText.Width := AsusSoftwarePage.SurfaceWidth;
   AsusSoftwareText.UseVisualStyle := HighContrastActive;
   AsusSoftwareText.Caption := 'The switcher uses an undocumented interface in your installed Armoury Crate service.' + #13#10#13#10 +
-    'If you enable ASUS mode icons, setup copies and recolors artwork locally from the installed ASUS software. ' +
-    'The ASUS artwork is outside the project''s MIT license.' + #13#10#13#10 +
+    'ACMS uses its own icons. ASUS software displays the native mode popup.' + #13#10#13#10 +
+    'ASUS, ROG and Armoury Crate are trademarks of ASUSTeK Computer Inc. or its affiliates.' + #13#10#13#10 +
     '<a href="{#ASUSTermsURL}">View ASUS''s general software license</a>';
   AsusSoftwareText.OnLinkClick := @OpenSetupLink;
   AsusSoftwareText.AdjustHeight;
@@ -220,7 +213,7 @@ begin
     'Choose whether to enable hotkeys and add the Armoury Crate Modes submenu.', '', True, False);
   HotkeysCheck := TNewCheckBox.Create(PlacementPage);
   HotkeysCheck.Parent := PlacementPage.Surface;
-  HotkeysCheck.Caption := 'Enable &hotkeys (Ctrl+Alt+S/P/T)';
+  HotkeysCheck.Caption := 'Enable &hotkeys (Ctrl+Alt+Shift+S/P/T/W/M)';
   HotkeysCheck.Width := PlacementPage.SurfaceWidth;
   HotkeysCheck.Height := ScaleY(20);
   HotkeysCheck.TabOrder := 0;
@@ -247,33 +240,12 @@ begin
   if CompareText(Value, 'Bottom') = 0 then PlacementPage.SelectedValueIndex := 2;
   UpdatePlacementOptions(DesktopMenuCheck);
   OptionsPage := CreateInputOptionPage(PlacementPage.ID, 'Installation options',
-    'Choose shortcuts and mode artwork.', '', False, False);
+    'Choose which shortcuts to add.', '', False, False);
   OptionsPage.Add('Add a &desktop shortcut');
-  OptionsPage.Add('Add Start &menu shortcuts');
-  OptionsPage.Add('Use Armoury Crate mode &icons');
+  OptionsPage.Add('Add Launch ACMS and Uninstall ACMS to the Start &menu');
   OptionsPage.Values[DesktopShortcutOption] := False;
   OptionsPage.Values[StartMenuShortcutsOption] := ReadPreference('StartMenuShortcutsEnabled', True);
-  OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] := HasArmouryCrateIcons;
-  OptionsPage.Values[ArmouryCrateIconsOption] := OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
-    ReadPreference('ArmouryCrateIconsOptIn', False);
   OptionsPage.CheckListBox.MinItemHeight := ScaleY(22);
-  OptionsPage.CheckListBox.Height := ScaleY(70);
-  IconNotice := TNewStaticText.Create(OptionsPage);
-  IconNotice.Parent := OptionsPage.Surface;
-  IconNotice.AutoSize := False;
-  IconNotice.WordWrap := True;
-  IconNotice.Left := ScaleX(20);
-  IconNotice.Top := OptionsPage.CheckListBox.Top + OptionsPage.CheckListBox.Height + ScaleY(4);
-  IconNotice.Width := OptionsPage.SurfaceWidth - IconNotice.Left;
-  IconNotice.Caption := 'Setup makes local light and dark copies of the installed ASUS icons for the tray and desktop menu.';
-  if OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] and
-    ReadPreference('UseArmouryCrateIcons', FileExists(ExpandConstant('{commonappdata}\ASUS Mode Shortcuts\AsusMode.exe'))) and
-    not RegValueExists(HKCU, PreferencesKey, 'ArmouryCrateIconsOptIn') then
-    IconNotice.Caption := IconNotice.Caption + #13#10#13#10 +
-      'Select this checkbox to use ASUS icons after upgrading.';
-  WizardForm.AdjustLabelHeight(IconNotice);
-  Log(Format('Armoury Crate icon option: available=%d, selected=%d.', [
-    Ord(OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption]), Ord(OptionsPage.Values[ArmouryCrateIconsOption])]));
   StartupChoices := TNewCheckListBox.Create(WizardForm);
   StartupChoices.Parent := WizardForm.ReadyMemo.Parent;
   StartupChoices.BorderStyle := bsNone;
@@ -324,8 +296,6 @@ begin
     OptionArgument('StartApp', WizardSilent or StartupChoices.Checked[StartAppOption]) +
     OptionArgument('DesktopShortcut', OptionsPage.Values[DesktopShortcutOption]) +
     OptionArgument('StartMenuShortcuts', OptionsPage.Values[StartMenuShortcutsOption]);
-  if not WizardSilent and OptionsPage.CheckListBox.ItemEnabled[ArmouryCrateIconsOption] then
-    Result := Result + OptionArgument('ArmouryCrateIcons', OptionsPage.Values[ArmouryCrateIconsOption]);
 end;
 
 procedure ShowSetupStage(const Stage: String);

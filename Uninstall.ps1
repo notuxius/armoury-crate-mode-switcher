@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$ErrorFile)
 $ErrorActionPreference = 'Stop'
 
 try {
+    $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + $env:PSModulePath
     . (Join-Path $PSScriptRoot 'InstallerRadio.ps1')
     $installKey = 'HKLM:\SOFTWARE\Armoury Crate Mode Switcher'
     $install = Get-ItemProperty -LiteralPath $installKey -ErrorAction SilentlyContinue
@@ -16,9 +17,7 @@ try {
     $localPrograms = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs'
     $launcherFolder = Join-Path $localPrograms 'Armoury Crate Mode Switcher'
     $launcher = Join-Path $launcherFolder 'AsusMode.exe'
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    $startFolder = Join-Path ([Environment]::GetFolderPath('Programs')) 'ASUS Mode Shortcuts'
-    foreach ($path in @($support, $helper, $icons, $localPrograms, $launcherFolder, $launcher, $startFolder)) {
+    foreach ($path in @($support, $helper, $icons, $localPrograms, $launcherFolder, $launcher)) {
         $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
         if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Uninstall cannot follow a symbolic link or junction: $path"
@@ -58,31 +57,13 @@ try {
         }
     }
 
-    $shell = New-Object -ComObject WScript.Shell
-    foreach ($folder in @($desktop, $startFolder)) {
-        $folderItem = Get-Item -LiteralPath $folder -Force -ErrorAction SilentlyContinue
-        if (-not $folderItem -or ($folderItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-        $appLink = Get-Item -LiteralPath (Join-Path $folder 'Armoury Crate Mode Switcher.lnk') -Force -ErrorAction SilentlyContinue
-        if ($appLink -and -not ($appLink.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
-            $shortcut = $shell.CreateShortcut($appLink.FullName)
-            if ($shortcut.TargetPath -eq $launcher -and $shortcut.Arguments -eq '--start') {
-                Remove-Item -LiteralPath $appLink.FullName
-            }
-        }
-    }
-    foreach ($mode in $modes) {
-        $linkFile = Get-Item -LiteralPath (Join-Path $startFolder "ASUS $mode Mode.lnk") -Force -ErrorAction SilentlyContinue
-        if ($linkFile -and -not ($linkFile.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory))) {
-            $shortcut = $shell.CreateShortcut($linkFile.FullName)
-            if ($shortcut.TargetPath -in @($launcher, $helper) -and $shortcut.Arguments -eq "--request $mode") {
-                Remove-Item -LiteralPath $linkFile.FullName
-            }
-        }
-    }
+    . (Join-Path $PSScriptRoot 'InstallerShortcuts.ps1')
+    $changes = @(Get-AsusShortcutChanges -Launcher $launcher -Helper $helper -Uninstaller (Get-AsusUninstaller))
+    Set-AsusShortcuts -Changes $changes
     foreach ($mode in $modes + @('Windows','Manual','Tablet')) {
-        $iconNames = @("$mode-menu-asus6.ico")
+        $iconNames = @("$mode-menu-asus6.ico", "$mode-light-asus6.ico", "$mode-dark-asus6.ico")
         if ($mode -in $modes) {
-            $iconNames += "$mode-tray-asus6.ico", "$mode-light-asus6.ico", "$mode-dark-asus6.ico"
+            $iconNames += "$mode-tray-asus6.ico"
             foreach ($theme in 'Light', 'Dark') {
                 $iconNames += "$mode-radio-$theme-on.png", "$mode-radio-$theme-off.png"
             }
@@ -98,7 +79,7 @@ try {
         Remove-Item -LiteralPath $launcher
     }
     if (Test-Path -LiteralPath $helper -PathType Leaf) { Remove-Item -LiteralPath $helper }
-    foreach ($folder in @($startFolder, $launcherFolder, $icons, $support)) {
+    foreach ($folder in @($launcherFolder, $icons, $support)) {
         if ((Test-Path -LiteralPath $folder -PathType Container) -and
             -not (Get-ChildItem -LiteralPath $folder -Force | Select-Object -First 1)) {
             [IO.Directory]::Delete($folder)
